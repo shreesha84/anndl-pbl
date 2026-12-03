@@ -1,3 +1,13 @@
 .env
 .venv/
-data/
+venv/
+/data/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+/outputs/
+*.pt
+*.pth
+*.npz
+*.zip

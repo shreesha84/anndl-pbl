@@ -1,1 +1,1 @@
-"""Fake vs. Real image detection package."""
+"""Deepfake Image Detection Empirical Study (Track A)."""

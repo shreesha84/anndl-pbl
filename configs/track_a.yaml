@@ -1,0 +1,78 @@
+# ==============================================================================
+# Deepfake Image Detection — Track A (Full Study) Master Configuration
+# ==============================================================================
+project:
+  name: deepfake_image_detection_empirical_study
+  track: track_a
+  seeds: [42, 43, 44]
+  single_seed: 42
+  bootstrap_samples: 1000
+  bootstrap_ci: 0.95
+
+paths:
+  # Heavy raw & PNG data stay on Colab local SSD (NEVER Google Drive)
+  local_staging_dir: /content
+  dff_raw_dir: /content/dff_raw
+  dff_png_dir: /content/dff_png
+  kaggle_140k_dir: /content/kaggle_140k
+  openfake_dir: /content/openfake_slice
+  # Persistent artifacts synced to Google Drive after every run
+  drive_project_dir: /content/drive/MyDrive/deepfake_project
+
+datasets:
+  dff:
+    repo_id: OpenRL/DeepFakeFace
+    revision: eb2a54fbf2567790bd3dc61d09fdaade6bb6c31c
+    license: openrail
+    classes:
+      wiki:
+        zip_name: wiki.zip
+        label: 0
+        generator: wiki
+      inpainting:
+        zip_name: inpainting.zip
+        label: 1
+        generator: inpainting
+      insight:
+        zip_name: insight.zip
+        label: 1
+        generator: insight
+      text2img:
+        zip_name: text2img.zip
+        label: 1
+        generator: text2img
+    split_ratios:
+      train: 0.70
+      val: 0.15
+      test: 0.15
+    subsample_per_class: null  # null = full ~120k (Track A)
+
+  kaggle_140k:
+    slug: xhlulu/140k-real-and-fake-faces
+    eval_subsample_size: 20000  # 10k-20k stratified for Track A
+
+  openfake:
+    repo_id: ComplexDataLab/OpenFake
+    revision: d55c35d7425ae688a161c5026000352e0e91d331
+    license: cc-by-nc-4.0
+    config_name: core
+    split_name: test
+    target_balanced_faces: 4000  # 2k real + 2k fake (within 2k-5k spec)
+
+preprocessing:
+  image_size: 224
+  face_detector: yunet
+  bbox_margin: 1.3
+  save_format: PNG
+
+imbalance:
+  # STRICT RULE: pick ONLY ONE ("pos_weight" OR "weighted_sampler"), never both
+  cnn_strategy: pos_weight
+  clip_class_weight: balanced
+
+e0_shortcut_audit:
+  features: [orig_w, orig_h, file_size, file_format]
+  n_cv_folds: 5
+  test_size: 0.15
+  random_state: 42
+  shortcut_auc_threshold: 0.60
