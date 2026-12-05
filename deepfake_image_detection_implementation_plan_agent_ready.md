@@ -2,7 +2,7 @@
 
 **Course Project:** Artificial Neural Networks and Deep Learning  
 **Environment:** Google Colab GPU (L4 / A100, Google AI Pro)  
-**Positioning:** Systematic empirical study of generalization, robustness, and forensic shortcuts comparing spatial CNNs, a position-preserving 2D DCT dual-branch CNN (building on dual-branch literature such as F3-Net), and a frozen CLIP ViT-L/14 linear probe (following Ojha et al., *UnivFD*, CVPR 2023). Do **not** frame this as a novel architecture; frame it as a rigorous empirical benchmark.
+**Positioning (Publishable Track A Upgrade):** Rigorous empirical benchmark **paired with a targeted, publishable methodological contribution**. First, we systematically audit forensic shortcuts, cross-generator generalization, and distortion robustness across spatial CNNs, a position-preserving 2D DCT dual-branch CNN (building on dual-branch literature such as F3-Net), and a frozen CLIP ViT-L/14 linear probe (following Ojha et al., *UnivFD*, CVPR 2023). Second, motivated directly by our empirical findings (metadata/grayscale confounders in E0, distortion collapse in E4, and unseen-generator gaps in E3/E6), we introduce **E9: Spectrum-Gated Frozen CLIP + YCbCr 2D DCT Hybrid with Forensic Debiasing** — a lightweight (~1.2M trainable parameters) adaptive fusion architecture evaluated strictly against all E1–E7 baselines without redoing Steps 1–5.
 
 ---
 
@@ -179,17 +179,77 @@ snapshot_download(
 | **E6** | Cross-dataset (Kaggle 140k + OpenFake) + **Real-vs-Real FPR** | Yes | Yes | Domain shift, modern generators, & real-class confounding |
 | **E7** | Ablations: Spatial-only, Freq-only, Fusion $\pm$ aux loss | 1 seed (50k) | Freq-only + No-Aux (1s) | Contribution of frequency branch & aux heads |
 | **E8** | Grad-CAM, mean 2D log-magnitude spectra, & Gradio demo | Yes | Yes | Visual/spectral evidence & live single-image inference |
+| **E9** | **Novelty: Spectrum-Gated Frozen CLIP + YCbCr 2D DCT Hybrid + Forensic Debiasing** | 3 seeds (in-domain) + E3 LOGO + E4 + E6 | Optional (1s) | Does spectrum-aware gating + chroma DCT + grayscale debiasing improve unseen-generator generalization, distortion robustness, & Real-vs-Real FPR simultaneously? |
+
+---
+
+## 7.5 Publishable Novelty Specification (E9 — Built Directly on Top of E0–E2)
+
+**Zero redoing of Steps 1–5 / E0–E2:** All already-trained E1 & E2 models serve as the exact baseline comparison table.
+
+### Motivation Grounded in Our Real Empirical Findings
+1. **Forensic Shortcut Discovery (Already Proven in Step 1 / E0):** Raw `OpenRL/DeepFakeFace` metadata achieves **1.0000 ROC-AUC** (`LightGBM`), and **9.5% of real photos (`2,840 / 30,000`) are grayscale (`L`) vs. `0%` of fakes** — an undocumented color-mode confounder that inflates in-domain accuracy while risking high **Real-vs-Real FPR** on external datasets.
+2. **Complementary Blind Spots:** Frozen CLIP ViT-L/14 captures generator-agnostic semantics (strong on unseen generators) but is blind to pixel-level frequency traces; 2D DCT CNNs capture subtle forensic spectra (E2 cut EfficientNet-B0 EER by 36%: `3.96% -> 2.54%`) but static grayscale fusion degrades when JPEG compression or blur wipes out high frequencies (E4) and discards chroma (`Cb/Cr`) traces.
+
+### E9 Architecture: Spectrum-Gated CLIP + YCbCr Position-Preserving 2D DCT (~1.2M Trainable Params)
+* **Semantic Stream (Frozen):** Pre-cached 768-dim L2-normalized CLIP ViT-L/14 embedding $f_{\text{clip}} \in \mathbb{R}^{B \times 768}$ (frozen backbone preserves zero-shot generalization; projected via `Linear(768, 256) + LayerNorm + GELU`).
+* **Chroma-Aware Frequency Stream (Trainable):** Un-normalized $[0, 1]$ RGB converted to **3-channel YCbCr** $(B, 3, 224, 224) \to$ per-channel orthonormal 2D DCT-II $\to \log(|X| + 10^{-6}) \to$ per-sample z-score $\to$ 4-block strided CNN + `1×1` conv + `AdaptiveAvgPool2d((4, 4))` $\to f_{\text{ycbcr\_dct}} \in \mathbb{R}^{B \times 256}$.
+* **Spectrum-Aware Per-Sample Gating Module (Novelty Core):**
+  * Computes compact radial band-energy descriptors (low / mid / high-frequency log-energy ratios across Y, Cb, Cr) from the raw DCT spectrum $s(x) \in \mathbb{R}^{B \times 9}$.
+  * Small MLP predicts a per-image reliability gate $\alpha(x) = \sigma(\text{MLP}(s(x))) \in (0, 1)^{B \times 256}$ (or scalar $\alpha(x) \in (0, 1)$ for interpretability):
+    $$f_{\text{fused}} = (1 - \alpha(x)) \odot f_{\text{clip\_proj}} + \alpha(x) \odot f_{\text{ycbcr\_dct}}$$
+  * Automatically trusts the YCbCr DCT branch on clean images and smoothly shifts weight to the Frozen CLIP semantic stream when JPEG compression, blur, noise, or resizing destroys high-frequency energy (verifiable by plotting mean $\alpha(x)$ across E4 distortion severities!).
+* **Forensic Debiasing Training Recipe:**
+  * Add random grayscale matching (`ToGray(p=0.10)`) to neutralize the discovered 9.5% grayscale-real confounder in `wiki`, paired with on-the-fly distortion augmentation (`JPEG 30–95`, blur, noise, resize).
+  * **CRITICAL Implementation Guard:** Whenever on-the-fly augmentations (`ToGray` or distortions in `E9-full`) or distorted test inputs (E4) are active, pass the augmented/distorted image through the **frozen CLIP ViT-L/14 encoder under `torch.no_grad()`** so both branches see the exact same input (never mix clean cached CLIP embeddings with distorted DCT inputs!). Clean cached CLIP embeddings are used only for unaugmented runs (`E9-a`, `E9-b`, and clean E1/E3 CLIP probes).
+  * Auxiliary losses ($\lambda = 0.2$) on both streams + single `pos_weight` imbalance control.
+* **Mandatory E9 Component Ablation (Reviewer-Proofing):**
+  * `E9-a`: Frozen CLIP + Grayscale DCT (static concat — isolates semantic+frequency fusion alone).
+  * `E9-b`: Frozen CLIP + YCbCr DCT + Spectrum Gate $\alpha(x)$ (isolates chroma DCT + adaptive gating without debiasing).
+  * `E9-full`: Frozen CLIP + YCbCr DCT + Spectrum Gate $\alpha(x)$ + Forensic Debiasing (`ToGray(p=0.10)` + distortion aug).
+* **Statistical Significance & Gate Verification (Zero GPU Cost, High Reviewer Impact):**
+  * Compute **paired bootstrap $p$-values** (1,000 paired resamples on shared test indices from saved `.npz` files) and **McNemar's test** comparing `E9-full` vs. `E1` / `E2` / `E5` across E3, E4, and E6.
+  * Verify **non-collapse of $\alpha(x)$**: report mean $\pm$ std of $\alpha(x)$ across clean vs. JPEG $q \in \{90, 70, 50, 30\}$ and blur $\sigma \in \{0.5, 1.0, 2.0\}$ to confirm adaptive down-weighting of the frequency branch under severe distortion.
+* **Falsifiable Evaluation Claims:** Compare E9 directly against E1 (EffNet-B0, ResNet-50, Frozen CLIP), E2 (Static Grayscale Dual-Branch), and E5 (Distortion-Augmented CNNs) on:
+  1. **E4 Distortion Grid** (plus plot of learned gate $\alpha(x)$ vs. JPEG quality / blur $\sigma$),
+  2. **E3 3-Fold LOGO** (unseen generator generalization, per-fold),
+  3. **E6 Kaggle 140k + OpenFake + Real-vs-Real FPR** (proving debiasing lowers false alarms on unseen real photos).
 
 ---
 
 ## 8. Agent Verification Checklist (Run Before Reporting Any Number)
 
-- [ ] `test_splits.py` passes with zero `source_id` overlap across train/val/test.
+- [x] `test_splits.py` passes with zero `source_id` overlap across train/val/test *(Verified on real 120k `metadata.csv`)*
 - [ ] E3 LOGO validation loader contains zero images from the held-out generator.
-- [ ] Three separate normalizations verified: ImageNet (RGB CNNs), un-normalized `[0, 1]` grayscale (DCT), `open_clip` `preprocess` + L2 norm (CLIP).
-- [ ] Only **one** imbalance correction is active (`WeightedRandomSampler` OR `pos_weight`, never both).
-- [ ] `model.eval()` and `torch.no_grad()` are active during all validation and test loops.
-- [ ] Test predictions (`.npz`) are saved to Google Drive for bootstrap 95% CI calculation.
+- [x] Three separate normalizations verified: ImageNet (RGB CNNs), un-normalized `[0, 1]` grayscale/YCbCr (DCT), `open_clip` `preprocess` + L2 norm (CLIP) *(Verified by `tests/test_step4_step5.py`)*
+- [x] Only **one** imbalance correction is active (`WeightedRandomSampler` OR `pos_weight`, never both) *(XOR-enforced in `src/data/datasets.py`)*
+- [x] `model.eval()` and `torch.no_grad()` are active during all validation and test loops.
+- [x] Test predictions (`.npz`) are saved for bootstrap 95% CI calculation *(All E0–E2 `.npz` verified to 6 decimal places)*
 - [ ] OpenFake face-detection discard rates are logged separately for real and fake classes.
 - [ ] Real-vs-Real FPR on Kaggle FFHQ reals and OpenFake reals is computed and reported.
+- [ ] E9 learned gate $\alpha(x)$ distribution plotted across E4 distortion levels (confirming adaptive behavior).
 - [ ] Gradio live inference cell tested on sample real and fake images.
+
+---
+
+## 9. Live Progress & Ordered Remaining Execution Roadmap (Track A)
+
+### Completed & Verified (`commit ca2e9bd`, `187.67` Colab Units Remaining)
+* **Steps 1–3 (Colab):** 120,000 real DFF images verified (`0` corrupt), pinned DFF & OpenFake SHAs/licenses, E0 shortcut baseline (`LogReg AUC = 0.9733`, `LightGBM AUC = 1.0000`, 9.5% grayscale-real confounder discovered), zero-leakage `metadata.csv` (`84k/18k/18k`), YuNet 120k lossless PNG preprocessing (`1.15%–1.52%` fallback per class, `528.85 img/s` decode).
+* **Steps 4–5 + E1 & E2 (Colab L4, 8/8 runs synced & audited):**
+  * E1 Frozen CLIP ViT-L/14 (`s42`, *indicative*): `AUC = 0.9917 [0.9907, 0.9926]`, `EER = 4.53%` (+ 120k embeddings cached).
+  * E1 EfficientNet-B0 (`3 seeds`): `AUC = 0.9935 ± 0.0003`, `EER = 3.96% ± 0.17%`.
+  * E1 ResNet-50 (`s42`, *indicative*): `AUC = 0.9959 [0.9952, 0.9966]`, `EER = 3.00%`.
+  * E2 Static 2D DCT Dual-Branch (`3 seeds`): `AUC = 0.9969 ± 0.0001`, `EER = 2.54% ± 0.04%`.
+
+### Ordered Remaining Execution Batches (Recommended Sequence)
+1. **Batch 1 — E4 (Fixed Distortion Grid) + E6 (Kaggle 140k + OpenFake + Real-vs-Real FPR)** *(~1.2 hrs L4, ~3–4 units)*
+   * Evaluates our already-trained E1 & E2 checkpoints under all 13 distortions and on both out-of-domain benchmarks, exposing the exact failure modes that motivate E5 & E9.
+2. **Batch 2 — E5 (Distortion-Augmented Retraining + E4 Re-eval) + E7 (4 Ablations on 50k subset)** *(~2.5 hrs L4, ~6.5–7.5 units)*
+   * Unit-test `distortion_aug=True` first; retrain EffNet-B0 & Dual-Branch with distortions + run Spatial-only, Freq-only, Fusion+aux, Fusion no-aux ablations.
+3. **Batch 3 — E3 (Strict 3-Fold LOGO: `inpainting`, `insight`, `text2img`)** *(~6–7 hrs L4 split into 3 folds of ~2 hrs, ~16–19 units)*
+   * Seen-only validation (with mandatory unit test asserting zero held-out generator images in val), per-fold reporting ($\tau_{\text{val}}$ vs. $\tau_{\text{oracle}}$); CLIP LOGO runs instantaneously from cached embeddings.
+4. **Batch 4 — E9 (Publishable Novelty: Spectrum-Gated CLIP + YCbCr 2D DCT + Debiasing)** *(~2–2.5 hrs L4, ~5–7 units)*
+   * Unit-test YCbCr DCT + gating module first; train on DFF (3 seeds) + 3-Fold LOGO + evaluate on E4 distortion grid (with gate $\alpha(x)$ analysis) and E6 (Kaggle 140k + OpenFake + Real-vs-Real FPR).
+5. **Batch 5 — E8 (Explainability, Final Report Figures & Gradio Demo) + Final Section 8 Audit** *(~30 min, ~1 unit)*
+   * Grad-CAM overlays (`(B, 1280, 7, 7)`), mean 2D log-magnitude DCT spectra (Y/Cb/Cr), learned gate plots, publication-ready LaTeX/Markdown tables, and tested Gradio single-image inference app.

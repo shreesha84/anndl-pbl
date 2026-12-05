@@ -57,7 +57,7 @@ datasets:
     license: cc-by-nc-4.0
     config_name: core
     split_name: test
-    target_balanced_faces: 4000  # 2k real + 2k fake (within 2k-5k spec)
+    target_balanced_faces: 2000  # 1k real + 1k fake (within 2k-5k spec; RAM-safe streaming)
 
 preprocessing:
   image_size: 224
