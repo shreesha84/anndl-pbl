@@ -12,6 +12,7 @@ Enforces strict input alignment:
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import os
 import sys
@@ -20,6 +21,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import albumentations as A
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -36,6 +39,10 @@ if str(REPO_ROOT) not in sys.path:
 
 from src.config import load_config, load_secrets
 from src.data.datasets import compute_imbalance_controls
+from src.eval.cross_dataset import (
+    prepare_kaggle_140k_eval_df,
+    prepare_openfake_face_slice,
+)
 from src.eval.distortions import DISTORTION_GRID, apply_fixed_distortion
 from src.eval.metrics import evaluate_predictions, find_optimal_threshold
 from src.models.spectrum_gated_hybrid import SpectrumGatedCLIPDCTHybrid
@@ -343,13 +350,310 @@ def train_e9_variant(
     return {"checkpoint_path": str(ckpt_path), "preds_path": str(preds_path), "metrics": metrics}
 
 
+def _load_e9_models(
+    ckpt_dir: Path, variants: List[str], seed: int, dev: torch.device
+) -> Tuple[List[Dict[str, Any]], nn.Module, Any]:
+    """Load saved E9 checkpoints + Frozen CLIP ViT-L/14 encoder once on GPU."""
+    import open_clip
+
+    models: List[Dict[str, Any]] = []
+    for variant in variants:
+        p = ckpt_dir / f"E9_{variant}_{seed}.pt"
+        if not p.is_file():
+            print(f"[E9/eval] Warning: checkpoint not found, skipping {p}", flush=True)
+            continue
+        ckpt = torch.load(p, map_location=dev, weights_only=False)
+        model = SpectrumGatedCLIPDCTHybrid(variant=variant, image_size=224).to(dev)
+        model.load_state_dict(ckpt["model_state_dict"])
+        model.eval()
+        models.append(
+            {
+                "model": model,
+                "variant": variant,
+                "seed": int(ckpt.get("seed", seed)),
+                "tau_val": float(ckpt.get("tau_val", 0.5)),
+            }
+        )
+
+    clip_encoder, _, clip_preprocess = open_clip.create_model_and_transforms(
+        "ViT-L-14", pretrained="openai"
+    )
+    clip_encoder = clip_encoder.to(dev)
+    clip_encoder.eval()
+    for p in clip_encoder.parameters():
+        p.requires_grad = False
+    return models, clip_encoder, clip_preprocess
+
+
+@torch.no_grad()
+def _eval_e9_models_single_pass(
+    loader: DataLoader,
+    e9_models: List[Dict[str, Any]],
+    clip_encoder: nn.Module,
+    dev: torch.device,
+    desc: str,
+) -> Tuple[Dict[Tuple[str, int], Tuple[np.ndarray, np.ndarray, np.ndarray, float]], np.ndarray, np.ndarray]:
+    """Single-pass evaluation of all E9 models sharing ONE Frozen CLIP forward pass per batch."""
+    amp_enabled, amp_dtype, _ = get_amp_config(dev)
+    logits_map: Dict[Tuple[str, int], List[np.ndarray]] = {
+        (m["variant"], m["seed"]): [] for m in e9_models
+    }
+    alphas_map: Dict[Tuple[str, int], List[np.ndarray]] = {
+        (m["variant"], m["seed"]): [] for m in e9_models
+    }
+    labels_all: List[np.ndarray] = []
+    gens_all: List[str] = []
+
+    for batch in tqdm(loader, desc=desc, unit="batch", leave=False):
+        rgb01 = batch["rgb01"].to(dev, non_blocking=True)
+        clip_emb = _encode_clip_live(clip_encoder, batch["clip_img"], dev, amp_enabled, amp_dtype)
+
+        with torch.amp.autocast(device_type=dev.type, dtype=amp_dtype, enabled=amp_enabled):
+            for m in e9_models:
+                key = (m["variant"], m["seed"])
+                out = m["model"](clip_emb, rgb01)
+                logits_map[key].append(out["main"].squeeze(-1).float().cpu().numpy())
+                alphas_map[key].append(out["alpha"].squeeze(-1).float().cpu().numpy())
+
+        labels_all.append(batch["label"].numpy().astype(np.int64))
+        gens_all.extend(batch["generator"])
+
+    y_true = np.concatenate(labels_all, axis=0)
+    gens = np.asarray(gens_all, dtype=str)
+
+    outputs: Dict[Tuple[str, int], Tuple[np.ndarray, np.ndarray, np.ndarray, float]] = {}
+    for m in e9_models:
+        key = (m["variant"], m["seed"])
+        logits = np.concatenate(logits_map[key], axis=0)
+        probs = 1.0 / (1.0 + np.exp(-np.clip(logits, -60.0, 60.0)))
+        alphas = np.concatenate(alphas_map[key], axis=0)
+        outputs[key] = (logits, probs, alphas, m["tau_val"])
+    return outputs, y_true, gens
+
+
+def plot_e9_gate_alpha_vs_distortion(e9_e4_df: pd.DataFrame, save_path: Path) -> None:
+    """2x4 publication plot: Top row = ROC-AUC vs severity; Bottom row = Learned Gate alpha(x) +- std."""
+    families = [
+        ("jpeg", "JPEG Quality (higher = cleaner)", True),
+        ("resize", "Down-Up Scale (higher = cleaner)", True),
+        ("blur", "Gaussian Blur Sigma", False),
+        ("noise", "Gaussian Noise Std", False),
+    ]
+    colors = {"e9_a": "#636EFA", "e9_b": "#EF553B", "e9_full": "#00CC96"}
+    labels = {
+        "e9_a": "E9-a (CLIP+Gray DCT, static)",
+        "e9_b": "E9-b (CLIP+YCbCr DCT+Gate)",
+        "e9_full": "E9-full (+Forensic Debiasing)",
+    }
+
+    fig, axes = plt.subplots(2, 4, figsize=(18, 8.5), sharex="col")
+    variants = [v for v in ["e9_a", "e9_b", "e9_full"] if v in set(e9_e4_df["model"])]
+
+    for col, (fam, xlabel, invert_x) in enumerate(families):
+        ax_auc = axes[0, col]
+        ax_alp = axes[1, col]
+        sub_fam = e9_e4_df[e9_e4_df["distortion_family"] == fam]
+
+        for v in variants:
+            sub_v = sub_fam[sub_fam["model"] == v].sort_values("distortion_param")
+            if sub_v.empty:
+                continue
+            x = sub_v["distortion_param"].to_numpy(dtype=float)
+            auc = sub_v["roc_auc"].to_numpy(dtype=float)
+            alp = sub_v["alpha_mean"].to_numpy(dtype=float)
+            alp_std = sub_v["alpha_std"].to_numpy(dtype=float)
+            ls = "--" if v == "e9_a" else "-"
+
+            ax_auc.plot(x, auc, marker="o", linestyle=ls, color=colors[v], linewidth=2.0, label=labels[v])
+            ax_alp.plot(x, alp, marker="s", linestyle=ls, color=colors[v], linewidth=2.0, label=labels[v])
+            if v != "e9_a":
+                ax_alp.fill_between(x, np.clip(alp - alp_std, 0.0, 1.0), np.clip(alp + alp_std, 0.0, 1.0), color=colors[v], alpha=0.18)
+
+            # Plot clean baseline reference as horizontal dotted tick
+            clean_row = e9_e4_df[(e9_e4_df["model"] == v) & (e9_e4_df["distortion_family"] == "clean")]
+            if not clean_row.empty:
+                ax_auc.axhline(float(clean_row["roc_auc"].iloc[0]), color=colors[v], linestyle=":", alpha=0.45, linewidth=1.2)
+                ax_alp.axhline(float(clean_row["alpha_mean"].iloc[0]), color=colors[v], linestyle=":", alpha=0.45, linewidth=1.2)
+
+        if invert_x:
+            ax_auc.invert_xaxis()
+        ax_auc.set_title(fam.upper(), fontsize=12, fontweight="bold")
+        ax_auc.set_ylim(0.45, 1.01)
+        ax_auc.grid(True, alpha=0.3)
+        ax_alp.set_ylim(-0.02, 1.02)
+        ax_alp.set_xlabel(xlabel, fontsize=10)
+        ax_alp.grid(True, alpha=0.3)
+        if col == 0:
+            ax_auc.set_ylabel("ROC-AUC (higher = better)", fontsize=10, fontweight="bold")
+            ax_alp.set_ylabel("Gate alpha(x) (1=DCT, 0=CLIP)", fontsize=10, fontweight="bold")
+
+    handles, leg_labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, leg_labels, loc="upper center", ncol=len(variants), frameon=True, fontsize=10, bbox_to_anchor=(0.5, 0.99))
+    fig.suptitle("E9 Spectrum-Gated CLIP+YCbCr-DCT: Robustness & Adaptive Gate alpha(x) Across E4 Distortions", fontsize=13, fontweight="bold", y=1.03)
+    plt.tight_layout(rect=[0, 0, 1, 0.94])
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(save_path, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+
+def eval_e9_on_e4_and_e6(
+    meta_df: pd.DataFrame,
+    cfg: Dict[str, Any],
+    variants: List[str],
+    seed: int = 42,
+    batch_size: int = 256,
+    num_workers: int = 4,
+    png_root: str = "/content/dff_png",
+    only: str = "all",
+) -> None:
+    """Single-pass E4 (13 distortions + gate alpha plot) and E6 (Kaggle 140k + OpenFake + Real-vs-Real FPR) for E9."""
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    out_dir = Path(cfg["paths"]["drive_project_dir"])
+    dirs = ensure_project_dirs(out_dir)
+    n_boot = int(cfg["project"]["bootstrap_samples"])
+
+    e9_models, clip_encoder, clip_preprocess = _load_e9_models(dirs["checkpoints"], variants, seed, dev)
+    if not e9_models:
+        raise RuntimeError(f"No E9 checkpoints found in {dirs['checkpoints']} for variants={variants}, seed={seed}")
+    print(f"[E9/eval] Loaded {[m['variant'] for m in e9_models]} + Frozen CLIP ViT-L/14 on {dev}", flush=True)
+
+    if only in ("all", "e4"):
+        print("\n=== E9 -> E4: Fixed 13-Condition Distortion Grid + Gate alpha(x) ===", flush=True)
+        test_df = meta_df[meta_df["split"] == "test"].reset_index(drop=True)
+        e4_rows: List[Dict[str, Any]] = []
+
+        for family, dist_name, param in DISTORTION_GRID:
+            ds = E9Dataset(
+                test_df,
+                png_root_override=png_root,
+                cached_clip_embs=None,
+                clip_preprocess=clip_preprocess,
+                distortion=(family, param),
+            )
+            loader = DataLoader(
+                ds, batch_size=batch_size, shuffle=False, num_workers=num_workers, pin_memory=(dev.type == "cuda")
+            )
+            outputs, y_true, gens = _eval_e9_models_single_pass(
+                loader, e9_models, clip_encoder, dev, desc=f"[E9/E4] {dist_name}"
+            )
+            for (var, s), (logits, probs, alphas, tau_val) in outputs.items():
+                metrics = evaluate_predictions(y_true, probs, tau_val=tau_val, n_bootstrap=n_boot, seed=s)
+                preds_path = save_predictions_npz(
+                    drive_project_dir=out_dir,
+                    exp_id="E9_E4",
+                    model_name=f"{var}_{dist_name}",
+                    seed=s,
+                    probs=probs,
+                    logits=logits,
+                    labels=y_true,
+                    generators=gens,
+                    extra={"alpha": alphas},
+                )
+                row = {
+                    "exp_id": "E9_E4",
+                    "model": var,
+                    "seed": s,
+                    "split": f"test_{dist_name}",
+                    "distortion_family": family,
+                    "distortion_name": dist_name,
+                    "distortion_param": param,
+                    "alpha_mean": round(float(alphas.mean()), 6),
+                    "alpha_std": round(float(alphas.std()), 6),
+                    **{k: round(v, 6) if isinstance(v, float) else v for k, v in metrics.items()},
+                    "preds_path": str(preds_path),
+                }
+                append_metrics_row(out_dir, row)
+                e4_rows.append(row)
+
+            summary_str = ", ".join(
+                f"{r['model']}=AUC:{r['roc_auc']:.4f}/a:{r['alpha_mean']:.3f}+-{r['alpha_std']:.3f}"
+                for r in e4_rows[-len(outputs) :]
+            )
+            print(f"  [E9/E4/{dist_name}] {summary_str}", flush=True)
+
+        e4_df = pd.DataFrame(e4_rows)
+        e4_csv = dirs["eda"] / "e9_distortion_results.csv"
+        e4_df.to_csv(e4_csv, index=False)
+        plot_e9_gate_alpha_vs_distortion(e4_df, dirs["eda"] / "e9_gate_alpha_vs_distortion.png")
+        print(f"[E9/E4] Complete! Saved {len(e4_df)} rows -> {e4_csv}", flush=True)
+
+    if only in ("all", "e6"):
+        print("\n=== E9 -> E6: Cross-Dataset (OpenFake + Kaggle 140k) + Real-vs-Real FPR ===", flush=True)
+        # 1. Stream OpenFake FIRST while RAM is free
+        of_df, discard_log = prepare_openfake_face_slice(
+            cfg, out_png_dir=Path(cfg["paths"]["openfake_dir"])
+        )
+        gc.collect()
+        # 2. Download Kaggle 140k (20k stratified)
+        k140_df = prepare_kaggle_140k_eval_df(cfg, seed=42)
+        gc.collect()
+
+        e6_rows: List[Dict[str, Any]] = []
+        for tag_ds, df_ds, resize_flag in [
+            ("kaggle_140k", k140_df, True),
+            ("openfake_core_test", of_df, False),
+        ]:
+            ds = E9Dataset(
+                df_ds,
+                png_root_override=None,
+                cached_clip_embs=None,
+                clip_preprocess=clip_preprocess,
+                resize_224=resize_flag,
+            )
+            loader = DataLoader(
+                ds, batch_size=batch_size, shuffle=False, num_workers=num_workers, pin_memory=(dev.type == "cuda")
+            )
+            outputs, y_true, gens = _eval_e9_models_single_pass(
+                loader, e9_models, clip_encoder, dev, desc=f"[E9/E6] {tag_ds}"
+            )
+            for (var, s), (logits, probs, alphas, tau_val) in outputs.items():
+                metrics = evaluate_predictions(y_true, probs, tau_val=tau_val, n_bootstrap=n_boot, seed=s)
+                real_fpr = float(np.mean(probs[y_true == 0] >= tau_val))
+                metrics["real_vs_real_fpr_at_tau_val"] = real_fpr
+                preds_path = save_predictions_npz(
+                    drive_project_dir=out_dir,
+                    exp_id="E9_E6",
+                    model_name=f"{tag_ds}_{var}",
+                    seed=s,
+                    probs=probs,
+                    logits=logits,
+                    labels=y_true,
+                    generators=gens,
+                    extra={"alpha": alphas},
+                )
+                row = {
+                    "exp_id": "E9_E6",
+                    "model": var,
+                    "seed": s,
+                    "split": tag_ds,
+                    "alpha_mean": round(float(alphas.mean()), 6),
+                    "alpha_std": round(float(alphas.std()), 6),
+                    **{k: round(v, 6) if isinstance(v, float) else v for k, v in metrics.items()},
+                    "preds_path": str(preds_path),
+                }
+                append_metrics_row(out_dir, row)
+                e6_rows.append(row)
+                print(
+                    f"  [E9/E6/{tag_ds}] {var:8s} s{s}: AUC={row['roc_auc']:.4f} EER={row['eer']:.4f} "
+                    f"Real-FPR@tau_val={real_fpr:.4f} alpha={row['alpha_mean']:.3f}+-{row['alpha_std']:.3f}",
+                    flush=True,
+                )
+
+        e6_df = pd.DataFrame(e6_rows)
+        e6_csv = dirs["eda"] / "e9_cross_dataset_results.csv"
+        e6_df.to_csv(e6_csv, index=False)
+        print(f"[E9/E6] Complete! Saved {len(e6_df)} rows -> {e6_csv}", flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run E9 Novelty training & evaluation")
     parser.add_argument("--config", default="configs/track_a.yaml")
     parser.add_argument("--metadata-csv", required=True)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--png-root", default="/content/dff_png")
-    parser.add_argument("--variant", choices=["e9_a", "e9_b", "e9_full"], required=True)
+    parser.add_argument("--mode", choices=["train", "eval_e4", "eval_e6", "eval_e4_e6"], default="train")
+    parser.add_argument("--variant", choices=["e9_a", "e9_b", "e9_full"], default="e9_full")
+    parser.add_argument("--variants", default="e9_a,e9_b,e9_full", help="Comma-separated variants for eval modes")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--epochs", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=128)
@@ -362,17 +666,31 @@ def main() -> None:
     out_dir = Path(cfg["paths"]["drive_project_dir"])
     meta_df = pd.read_csv(args.metadata_csv)
 
-    train_e9_variant(
-        meta_df=meta_df,
-        cfg=cfg,
-        variant=args.variant,
-        seed=args.seed,
-        epochs=args.epochs,
-        batch_size=args.batch_size,
-        num_workers=args.num_workers,
-        png_root=args.png_root,
-        clip_cache_path=out_dir / "preds" / "clip_vit_l14_dff_embeddings.npz",
-    )
+    if args.mode == "train":
+        train_e9_variant(
+            meta_df=meta_df,
+            cfg=cfg,
+            variant=args.variant,
+            seed=args.seed,
+            epochs=args.epochs,
+            batch_size=args.batch_size,
+            num_workers=args.num_workers,
+            png_root=args.png_root,
+            clip_cache_path=out_dir / "preds" / "clip_vit_l14_dff_embeddings.npz",
+        )
+    else:
+        only_map = {"eval_e4": "e4", "eval_e6": "e6", "eval_e4_e6": "all"}
+        var_list = [v.strip() for v in args.variants.split(",") if v.strip()]
+        eval_e9_on_e4_and_e6(
+            meta_df=meta_df,
+            cfg=cfg,
+            variants=var_list,
+            seed=args.seed,
+            batch_size=args.batch_size,
+            num_workers=args.num_workers,
+            png_root=args.png_root,
+            only=only_map[args.mode],
+        )
 
 
 if __name__ == "__main__":

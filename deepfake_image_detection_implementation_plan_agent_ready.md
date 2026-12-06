@@ -220,36 +220,36 @@ snapshot_download(
 ## 8. Agent Verification Checklist (Run Before Reporting Any Number)
 
 - [x] `test_splits.py` passes with zero `source_id` overlap across train/val/test *(Verified on real 120k `metadata.csv`)*
-- [ ] E3 LOGO validation loader contains zero images from the held-out generator.
-- [x] Three separate normalizations verified: ImageNet (RGB CNNs), un-normalized `[0, 1]` grayscale/YCbCr (DCT), `open_clip` `preprocess` + L2 norm (CLIP) *(Verified by `tests/test_step4_step5.py`)*
+- [x] E3 LOGO validation loader contains zero images from the held-out generator *(Verified by `tests/test_logo.py` on real 120k `metadata.csv`)*
+- [x] Three separate normalizations verified: ImageNet (RGB CNNs), un-normalized `[0, 1]` grayscale/YCbCr (DCT), `open_clip` `preprocess` + L2 norm (CLIP) *(Verified by `tests/test_step4_step5.py` & `tests/test_e9.py`)*
 - [x] Only **one** imbalance correction is active (`WeightedRandomSampler` OR `pos_weight`, never both) *(XOR-enforced in `src/data/datasets.py`)*
 - [x] `model.eval()` and `torch.no_grad()` are active during all validation and test loops.
-- [x] Test predictions (`.npz`) are saved for bootstrap 95% CI calculation *(All E0–E2 `.npz` verified to 6 decimal places)*
-- [ ] OpenFake face-detection discard rates are logged separately for real and fake classes.
-- [ ] Real-vs-Real FPR on Kaggle FFHQ reals and OpenFake reals is computed and reported.
-- [ ] E9 learned gate $\alpha(x)$ distribution plotted across E4 distortion levels (confirming adaptive behavior).
+- [x] Test predictions (`.npz`) are saved for bootstrap 95% CI calculation *(All E0–E9 `.npz` persisted in `outputs/deepfake_project/preds/`)*
+- [x] OpenFake face-detection discard rates are logged separately for real and fake classes *(Saved in `eda/e6_openfake_discard_log.json`: `94.88%` real vs `32.43%` fake)*
+- [x] Real-vs-Real FPR on Kaggle FFHQ reals and OpenFake reals is computed and reported *(Saved in `eda/e6_cross_dataset_results.csv` & `eda/e9_cross_dataset_results.csv`)*
+- [x] E9 learned gate $\alpha(x)$ distribution plotted across E4 distortion levels *(Saved in `eda/e9_gate_alpha_vs_distortion.png`, confirming non-collapse)*
 - [ ] Gradio live inference cell tested on sample real and fake images.
 
 ---
 
 ## 9. Live Progress & Ordered Remaining Execution Roadmap (Track A)
 
-### Completed & Verified (`commit ca2e9bd`, `187.67` Colab Units Remaining)
+### Completed & Verified (`159.19` Colab Units Remaining)
 * **Steps 1–3 (Colab):** 120,000 real DFF images verified (`0` corrupt), pinned DFF & OpenFake SHAs/licenses, E0 shortcut baseline (`LogReg AUC = 0.9733`, `LightGBM AUC = 1.0000`, 9.5% grayscale-real confounder discovered), zero-leakage `metadata.csv` (`84k/18k/18k`), YuNet 120k lossless PNG preprocessing (`1.15%–1.52%` fallback per class, `528.85 img/s` decode).
 * **Steps 4–5 + E1 & E2 (Colab L4, 8/8 runs synced & audited):**
   * E1 Frozen CLIP ViT-L/14 (`s42`, *indicative*): `AUC = 0.9917 [0.9907, 0.9926]`, `EER = 4.53%` (+ 120k embeddings cached).
   * E1 EfficientNet-B0 (`3 seeds`): `AUC = 0.9935 ± 0.0003`, `EER = 3.96% ± 0.17%`.
   * E1 ResNet-50 (`s42`, *indicative*): `AUC = 0.9959 [0.9952, 0.9966]`, `EER = 3.00%`.
   * E2 Static 2D DCT Dual-Branch (`3 seeds`): `AUC = 0.9969 ± 0.0001`, `EER = 2.54% ± 0.04%`.
+* **E4 (13-Condition Distortion Grid) & E6 (Kaggle 140k + OpenFake + Real-vs-Real FPR):** 100% completed for all 8 E1/E2 models (`e4_distortion_results.csv`, `e4_robustness_curves.png`, `e6_cross_dataset_results.csv`, `e6_openfake_discard_log.json`). Exposed DCT collapse under `noise_s0.05` (`0.5049` vs CLIP `0.9249`) and CNN zero-shot collapse `< 0.50` on external benchmarks.
+* **E5 (Distortion-Augmented Retraining + E4 Re-eval):** 100% completed (`E5_dual_branch_distaug_42` beat `E5_efficientnet_b0_distaug_42` on 13/13 distortions, jumping `0.5049 -> 0.9879` on `noise_s0.05`).
+* **E7 (4 Ablations on 50k Zero-Leakage Subset):** 100% completed (`freq_only 0.8136 < spatial_only 0.9802 < fusion_no_aux 0.9929 < fusion_with_aux 0.9937`).
+* **E3 (Strict 3-Fold LOGO — Frozen CLIP):** Completed (`inpainting 0.9962`, `insight 0.9657`, `text2img 0.9529`, exposing `-5.74%` calibration shift on `text2img`).
+* **E9 (Publishable Novelty — `e9_a`, `e9_b`, `e9_full` seed 42 + E4 + Gate $\alpha(x)$ + E6):** 100% completed & synced:
+  * **Clean DFF Test (18k):** `e9_a` `0.9977` (EER `2.37%`), **`e9_b` `0.9980` (EER `2.11%` — new overall best!)**, `e9_full` `0.9945` (EER `3.49%`).
+  * **E4 13 Distortions:** `e9_full` maintains **`>= 0.9700` AUC across all 13/13 distortions** (`jpeg_q30 0.9700`, `blur_s2.0 0.9756`, `noise_s0.05 0.9756`, `resize_0.25 0.9733`), beating E5 Dual-Branch on severe blur/resize/JPEG.
+  * **E6 Cross-Dataset Zero-Shot:** **`e9_b` reaches `0.7880` AUC on Kaggle 140k** (`+5.42%` over Frozen CLIP `0.7338`, `+31%` over CNNs, with **`1.71%` Real-vs-Real FPR**); `e9_full` reaches **`0.5470` AUC on OpenFake** (`+5–6%` over `e9_a`/`e9_b` and CNNs).
 
-### Ordered Remaining Execution Batches (Recommended Sequence)
-1. **Batch 1 — E4 (Fixed Distortion Grid) + E6 (Kaggle 140k + OpenFake + Real-vs-Real FPR)** *(~1.2 hrs L4, ~3–4 units)*
-   * Evaluates our already-trained E1 & E2 checkpoints under all 13 distortions and on both out-of-domain benchmarks, exposing the exact failure modes that motivate E5 & E9.
-2. **Batch 2 — E5 (Distortion-Augmented Retraining + E4 Re-eval) + E7 (4 Ablations on 50k subset)** *(~2.5 hrs L4, ~6.5–7.5 units)*
-   * Unit-test `distortion_aug=True` first; retrain EffNet-B0 & Dual-Branch with distortions + run Spatial-only, Freq-only, Fusion+aux, Fusion no-aux ablations.
-3. **Batch 3 — E3 (Strict 3-Fold LOGO: `inpainting`, `insight`, `text2img`)** *(~6–7 hrs L4 split into 3 folds of ~2 hrs, ~16–19 units)*
-   * Seen-only validation (with mandatory unit test asserting zero held-out generator images in val), per-fold reporting ($\tau_{\text{val}}$ vs. $\tau_{\text{oracle}}$); CLIP LOGO runs instantaneously from cached embeddings.
-4. **Batch 4 — E9 (Publishable Novelty: Spectrum-Gated CLIP + YCbCr 2D DCT + Debiasing)** *(~2–2.5 hrs L4, ~5–7 units)*
-   * Unit-test YCbCr DCT + gating module first; train on DFF (3 seeds) + 3-Fold LOGO + evaluate on E4 distortion grid (with gate $\alpha(x)$ analysis) and E6 (Kaggle 140k + OpenFake + Real-vs-Real FPR).
-5. **Batch 5 — E8 (Explainability, Final Report Figures & Gradio Demo) + Final Section 8 Audit** *(~30 min, ~1 unit)*
-   * Grad-CAM overlays (`(B, 1280, 7, 7)`), mean 2D log-magnitude DCT spectra (Y/Cb/Cr), learned gate plots, publication-ready LaTeX/Markdown tables, and tested Gradio single-image inference app.
+### Remaining Execution Batches
+1. **E3 Strict 3-Fold LOGO for CNNs + `E9-full`** (3 Colab L4/A100 sessions, 1 fold per session: `inpainting`, `insight`, `text2img`).
+2. **E8 Explainability, Final Report Package & Live Gradio Demo** (Grad-CAM overlays, mean Y/Cb/Cr DCT spectra, combined E4+E5+E9 robustness curves, paired significance tables, and tested Gradio app).
