@@ -8,12 +8,9 @@ from typing import Any, Dict, Optional, Tuple
 import joblib
 import numpy as np
 import pandas as pd
-import torch
 from sklearn.linear_model import LogisticRegression
-from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from src.data.datasets import DeepfakeImageDataset
 from src.eval.metrics import evaluate_predictions, find_optimal_threshold
 from src.persistence import append_metrics_row, save_predictions_npz
 
@@ -39,6 +36,9 @@ def extract_and_cache_clip_embeddings(
         return out_path
 
     import open_clip
+    import torch
+    from torch.utils.data import DataLoader
+    from src.data.datasets import DeepfakeImageDataset
 
     dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
     model, _, preprocess = open_clip.create_model_and_transforms(
