@@ -1,0 +1,4 @@
+Held-Out Generator,Model,Seeds,ROC-AUC,EER,Acc@tau_val,Acc@tau_oracle
+inpainting,clip_vit_l14,1s (indic.),0.9962,3.17%,96.70%,97.00%
+insight,clip_vit_l14,1s (indic.),0.9657,9.89%,88.38%,90.47%
+text2img,clip_vit_l14,1s (indic.),0.9529,12.07%,82.34%,88.08%

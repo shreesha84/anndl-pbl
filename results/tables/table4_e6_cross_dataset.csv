@@ -1,0 +1,15 @@
+Dataset,Model,Seeds,ROC-AUC,EER,Real-vs-Real FPR@tau_val
+kaggle_140k,efficientnet_b0,3s,0.4105 ± 0.0181,56.31 ± 1.22%,16.02 ± 3.18%
+kaggle_140k,resnet50,1s (indic.),0.4778,51.79%,14.22%
+kaggle_140k,dual_branch,3s,0.3942 ± 0.0046,57.72 ± 0.32%,9.66 ± 0.41%
+kaggle_140k,clip_vit_l14,1s (indic.),0.7338,33.78%,19.04%
+kaggle_140k,e9_a,1s (indic.),0.7552,31.65%,4.80%
+kaggle_140k,e9_b,1s (indic.),0.7880,29.14%,1.71%
+kaggle_140k,e9_full,1s (indic.),0.6500,40.29%,11.49%
+openfake_core_test,efficientnet_b0,3s,0.4422 ± 0.0170,55.42 ± 1.05%,25.40 ± 3.90%
+openfake_core_test,resnet50,1s (indic.),0.4919,54.15%,27.60%
+openfake_core_test,dual_branch,3s,0.4481 ± 0.0084,55.92 ± 0.78%,21.00 ± 0.75%
+openfake_core_test,clip_vit_l14,1s (indic.),0.5789,44.35%,44.30%
+openfake_core_test,e9_a,1s (indic.),0.4969,50.70%,39.10%
+openfake_core_test,e9_b,1s (indic.),0.4871,50.20%,37.40%
+openfake_core_test,e9_full,1s (indic.),0.5470,47.40%,42.70%
