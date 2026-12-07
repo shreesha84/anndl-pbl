@@ -353,6 +353,15 @@ def build_tables_and_report() -> None:
         "",
         _md(t7),
         "",
+        "## 8. E8 Explainability (Grad-CAM & Mean YCbCr 2D DCT Spectra) + Live Gradio Verification",
+        "",
+        "* **Chroma Fingerprint Discovery:** Mean 2D log-magnitude YCbCr DCT spectra (500 test images/class) reveal opposite luminance (`Y`) signatures across generators (smoothing in `insight` vs. high-frequency excess in `text2img`) alongside a **consistent `+1.0` log-magnitude chroma (`Cb/Cr`) energy surge across all 3 fake generators**, directly explaining why YCbCr DCT (`E9-b`) outperforms grayscale DCT (`E9-a`).",
+        "* **Live Gradio Demo (`app.py`):** Verified end-to-end on real (`wiki`) and fake (`inpainting`, `text2img`) test images (`8/8` accurate calibrated verdicts saved in `outputs/deepfake_project/eda/e8_gradio_test_log.json`).",
+        "",
+        "![E8 Grad-CAM Visual Explanations](figures/e8_gradcam_overlays.png)",
+        "",
+        "![E8 Mean YCbCr DCT Spectra](figures/e8_mean_dct_spectra_ycbcr.png)",
+        "",
     ]
 
     (RES_DIR / "results_summary.md").write_text("\n".join(md_lines), encoding="utf-8")

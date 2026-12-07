@@ -15,17 +15,17 @@ Raw `OpenRL/DeepFakeFace` metadata alone separates real (`wiki`) vs fake (`inpai
 
 ## 2. E1, E2, E5 & E9 In-Domain Clean Test Performance (18,000 DFF Test Images)
 
-| Exp   | Model                   | Seeds           | ROC-AUC         | 95% CI                  | EER          | Acc@tau_val   | Gate alpha   |
-|:------|:------------------------|:----------------|:----------------|:------------------------|:-------------|:--------------|:-------------|
-| E1    | clip_vit_l14            | 1s (indicative) | 0.9917          | [0.9907, 0.9926]        | 4.53%        | 95.46%        | —            |
-| E1    | efficientnet_b0         | 3 seeds         | 0.9935 ± 0.0003 | min 0.9924 / max 0.9945 | 3.96 ± 0.17% | 95.84 ± 0.46% | —            |
-| E1    | resnet50                | 1s (indicative) | 0.9959          | [0.9952, 0.9966]        | 3.00%        | 96.83%        | —            |
-| E2    | dual_branch             | 3 seeds         | 0.9969 ± 0.0001 | min 0.9963 / max 0.9975 | 2.54 ± 0.04% | 97.12 ± 0.01% | —            |
-| E5    | efficientnet_b0_distaug | 1s (indicative) | 0.9909          | [0.9900, 0.9918]        | 4.73%        | 95.13%        | —            |
-| E5    | dual_branch_distaug     | 1s (indicative) | 0.9950          | [0.9943, 0.9956]        | 3.43%        | 96.58%        | —            |
-| E9    | e9_a                    | 1s (indicative) | 0.9977          | [0.9973, 0.9980]        | 2.37%        | 97.64%        | 0.5000       |
-| E9    | e9_b                    | 1s (indicative) | 0.9980          | [0.9977, 0.9983]        | 2.11%        | 97.87%        | 0.3111       |
-| E9    | e9_full                 | 1s (indicative) | 0.9945          | [0.9938, 0.9952]        | 3.49%        | 96.59%        | 0.2472       |
+| Exp   | Model                   | Seeds           | ROC-AUC         | 95% CI                  | EER          | Acc@tau_val   | Gate alpha      |
+|:------|:------------------------|:----------------|:----------------|:------------------------|:-------------|:--------------|:----------------|
+| E1    | clip_vit_l14            | 1s (indicative) | 0.9917          | [0.9907, 0.9926]        | 4.53%        | 95.46%        | —               |
+| E1    | efficientnet_b0         | 3 seeds         | 0.9935 ± 0.0003 | min 0.9924 / max 0.9945 | 3.96 ± 0.17% | 95.84 ± 0.46% | —               |
+| E1    | resnet50                | 1s (indicative) | 0.9959          | [0.9952, 0.9966]        | 3.00%        | 96.83%        | —               |
+| E2    | dual_branch             | 3 seeds         | 0.9969 ± 0.0001 | min 0.9963 / max 0.9975 | 2.54 ± 0.04% | 97.12 ± 0.01% | —               |
+| E5    | efficientnet_b0_distaug | 1s (indicative) | 0.9909          | [0.9900, 0.9918]        | 4.73%        | 95.13%        | —               |
+| E5    | dual_branch_distaug     | 1s (indicative) | 0.9950          | [0.9943, 0.9956]        | 3.43%        | 96.58%        | —               |
+| E9    | e9_a                    | 1s (indicative) | 0.9977          | [0.9973, 0.9980]        | 2.37%        | 97.64%        | 0.5000          |
+| E9    | e9_b                    | 3 seeds         | 0.9980 ± 0.0001 | min 0.9975 / max 0.9984 | 2.12 ± 0.03% | 97.85 ± 0.10% | 0.3217 ± 0.0169 |
+| E9    | e9_full                 | 3 seeds         | 0.9945 ± 0.0002 | min 0.9936 / max 0.9954 | 3.46 ± 0.12% | 96.46 ± 0.33% | 0.2425 ± 0.0048 |
 
 ## 3. E4, E5 & E9 Fixed 13-Condition Distortion Robustness (ROC-AUC)
 
@@ -108,3 +108,12 @@ Static 2D DCT (`E2 dual_branch`) collapses to random chance under `noise_s0.05` 
 | E6 Kaggle 140k: e9_b vs e9_a               | 0.78797 | 0.75519 |     0.03278 |        0.02922 |         0.03616 | 0.000999 |           587 |           871 |    0        |
 | E6 OpenFake: e9_full vs E2 dual_branch     | 0.54695 | 0.45603 |     0.09093 |        0.06595 |         0.11595 | 0.000999 |           415 |           321 |    0.000599 |
 | E6 OpenFake: e9_full vs e9_b (Debiasing)   | 0.54695 | 0.4871  |     0.05985 |        0.04361 |         0.075   | 0.000999 |           313 |           106 |    0        |
+
+## 8. E8 Explainability (Grad-CAM & Mean YCbCr 2D DCT Spectra) + Live Gradio Verification
+
+* **Chroma Fingerprint Discovery:** Mean 2D log-magnitude YCbCr DCT spectra (500 test images/class) reveal opposite luminance (`Y`) signatures across generators (smoothing in `insight` vs. high-frequency excess in `text2img`) alongside a **consistent `+1.0` log-magnitude chroma (`Cb/Cr`) energy surge across all 3 fake generators**, directly explaining why YCbCr DCT (`E9-b`) outperforms grayscale DCT (`E9-a`).
+* **Live Gradio Demo (`app.py`):** Verified end-to-end on real (`wiki`) and fake (`inpainting`, `text2img`) test images (`8/8` accurate calibrated verdicts saved in `outputs/deepfake_project/eda/e8_gradio_test_log.json`).
+
+![E8 Grad-CAM Visual Explanations](figures/e8_gradcam_overlays.png)
+
+![E8 Mean YCbCr DCT Spectra](figures/e8_mean_dct_spectra_ycbcr.png)

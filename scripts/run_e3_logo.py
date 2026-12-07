@@ -87,7 +87,11 @@ def main() -> None:
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--png-root", default="/content/dff_png")
     parser.add_argument("--fold", choices=list(LOGO_FOLDS) + ["all"], default="all")
-    parser.add_argument("--arch", choices=["clip", "efficientnet_b0", "dual_branch"], required=True)
+    parser.add_argument(
+        "--arch",
+        choices=["clip", "efficientnet_b0", "dual_branch", "e9_b", "e9_full"],
+        required=True,
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--epochs", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=128)
@@ -111,9 +115,41 @@ def main() -> None:
         )
         return
 
+    folds = list(LOGO_FOLDS) if args.fold == "all" else [args.fold]
+
+    if args.arch in ("e9_b", "e9_full"):
+        from scripts.run_e9 import train_e9_variant
+
+        clip_cache = out_dir / "preds" / "clip_vit_l14_dff_embeddings.npz"
+        for held_out in folds:
+            train_df, val_df, test_df = build_logo_fold_splits(meta_df, held_out)
+            exp_id = f"E3_LOGO_{held_out}"
+            res = train_e9_variant(
+                meta_df=meta_df,
+                cfg=cfg,
+                variant=args.arch,
+                seed=args.seed,
+                epochs=args.epochs,
+                batch_size=args.batch_size,
+                num_workers=args.num_workers,
+                png_root=args.png_root,
+                clip_cache_path=clip_cache,
+                exp_id=exp_id,
+                train_df_override=train_df,
+                val_df_override=val_df,
+                test_df_override=test_df,
+            )
+            m = res["metrics"]
+            print(
+                f"[{exp_id}] {args.arch} s{args.seed}: AUC={m['roc_auc']:.4f} "
+                f"EER={m['eer']:.4f} Acc@tau_val={m['acc_val_thresh']:.4f} "
+                f"Acc@oracle={m['acc_oracle']:.4f}",
+                flush=True,
+            )
+        return
+
     from src.train.engine import train_cnn_experiment
 
-    folds = list(LOGO_FOLDS) if args.fold == "all" else [args.fold]
     for held_out in folds:
         train_df, val_df, test_df = build_logo_fold_splits(meta_df, held_out)
         exp_id = f"E3_LOGO_{held_out}"

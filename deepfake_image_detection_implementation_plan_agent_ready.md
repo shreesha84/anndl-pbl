@@ -228,7 +228,7 @@ snapshot_download(
 - [x] OpenFake face-detection discard rates are logged separately for real and fake classes *(Saved in `eda/e6_openfake_discard_log.json`: `94.88%` real vs `32.43%` fake)*
 - [x] Real-vs-Real FPR on Kaggle FFHQ reals and OpenFake reals is computed and reported *(Saved in `eda/e6_cross_dataset_results.csv` & `eda/e9_cross_dataset_results.csv`)*
 - [x] E9 learned gate $\alpha(x)$ distribution plotted across E4 distortion levels *(Saved in `eda/e9_gate_alpha_vs_distortion.png`, confirming non-collapse)*
-- [ ] Gradio live inference cell tested on sample real and fake images.
+- [x] Gradio live inference cell tested on sample real and fake images *(8/8 verified via `scripts/run_e8_explainability.py`, logged in `eda/e8_gradio_test_log.json`)*
 
 ---
 
