@@ -234,22 +234,22 @@ snapshot_download(
 
 ## 9. Live Progress & Ordered Remaining Execution Roadmap (Track A)
 
-### Completed & Verified (`159.19` Colab Units Remaining)
+### Completed & Verified — **100% TRACK A COMPLETE** (`131.53` Colab Units Remaining)
 * **Steps 1–3 (Colab):** 120,000 real DFF images verified (`0` corrupt), pinned DFF & OpenFake SHAs/licenses, E0 shortcut baseline (`LogReg AUC = 0.9733`, `LightGBM AUC = 1.0000`, 9.5% grayscale-real confounder discovered), zero-leakage `metadata.csv` (`84k/18k/18k`), YuNet 120k lossless PNG preprocessing (`1.15%–1.52%` fallback per class, `528.85 img/s` decode).
 * **Steps 4–5 + E1 & E2 (Colab L4, 8/8 runs synced & audited):**
   * E1 Frozen CLIP ViT-L/14 (`s42`, *indicative*): `AUC = 0.9917 [0.9907, 0.9926]`, `EER = 4.53%` (+ 120k embeddings cached).
   * E1 EfficientNet-B0 (`3 seeds`): `AUC = 0.9935 ± 0.0003`, `EER = 3.96% ± 0.17%`.
   * E1 ResNet-50 (`s42`, *indicative*): `AUC = 0.9959 [0.9952, 0.9966]`, `EER = 3.00%`.
   * E2 Static 2D DCT Dual-Branch (`3 seeds`): `AUC = 0.9969 ± 0.0001`, `EER = 2.54% ± 0.04%`.
-* **E4 (13-Condition Distortion Grid) & E6 (Kaggle 140k + OpenFake + Real-vs-Real FPR):** 100% completed for all 8 E1/E2 models (`e4_distortion_results.csv`, `e4_robustness_curves.png`, `e6_cross_dataset_results.csv`, `e6_openfake_discard_log.json`). Exposed DCT collapse under `noise_s0.05` (`0.5049` vs CLIP `0.9249`) and CNN zero-shot collapse `< 0.50` on external benchmarks.
+* **E3 (Strict 3-Fold LOGO — ALL 15/15 Models Complete & Audited, Per-Fold, Never Averaged):**
+  * **Fold 1 (`inpainting`):** `e9_b` **`0.9986`** (EER `1.88%`) > `clip_vit_l14` `0.9962` > `e9_full` `0.9951` > `dual_branch` `0.9865` > `efficientnet_b0` `0.9707`.
+  * **Fold 2 (`insight`):** `e9_b` **`0.9791`** (EER `7.33%`) > `e9_full` `0.9668` > `clip_vit_l14` `0.9657` > `dual_branch` `0.8773` > `efficientnet_b0` `0.8470`.
+  * **Fold 3 (`text2img`):** `e9_b` **`0.9863`** (EER `6.04%`) > `dual_branch` `0.9769` > `e9_full` `0.9675` > `efficientnet_b0` `0.9534` > `clip_vit_l14` `0.9529`.
+* **E4 (13-Condition Distortion Grid) & E6 (Kaggle 140k + OpenFake + Real-vs-Real FPR):** 100% completed for all 8 E1/E2 models + E5 + E9.
 * **E5 (Distortion-Augmented Retraining + E4 Re-eval):** 100% completed (`E5_dual_branch_distaug_42` beat `E5_efficientnet_b0_distaug_42` on 13/13 distortions, jumping `0.5049 -> 0.9879` on `noise_s0.05`).
 * **E7 (4 Ablations on 50k Zero-Leakage Subset):** 100% completed (`freq_only 0.8136 < spatial_only 0.9802 < fusion_no_aux 0.9929 < fusion_with_aux 0.9937`).
-* **E3 (Strict 3-Fold LOGO — Frozen CLIP):** Completed (`inpainting 0.9962`, `insight 0.9657`, `text2img 0.9529`, exposing `-5.74%` calibration shift on `text2img`).
-* **E9 (Publishable Novelty — `e9_a`, `e9_b`, `e9_full` seed 42 + E4 + Gate $\alpha(x)$ + E6):** 100% completed & synced:
-  * **Clean DFF Test (18k):** `e9_a` `0.9977` (EER `2.37%`), **`e9_b` `0.9980` (EER `2.11%` — new overall best!)**, `e9_full` `0.9945` (EER `3.49%`).
-  * **E4 13 Distortions:** `e9_full` maintains **`>= 0.9700` AUC across all 13/13 distortions** (`jpeg_q30 0.9700`, `blur_s2.0 0.9756`, `noise_s0.05 0.9756`, `resize_0.25 0.9733`), beating E5 Dual-Branch on severe blur/resize/JPEG.
-  * **E6 Cross-Dataset Zero-Shot:** **`e9_b` reaches `0.7880` AUC on Kaggle 140k** (`+5.42%` over Frozen CLIP `0.7338`, `+31%` over CNNs, with **`1.71%` Real-vs-Real FPR**); `e9_full` reaches **`0.5470` AUC on OpenFake** (`+5–6%` over `e9_a`/`e9_b` and CNNs).
-
-### Remaining Execution Batches
-1. **E3 Strict 3-Fold LOGO for CNNs + `E9-full`** (3 Colab L4/A100 sessions, 1 fold per session: `inpainting`, `insight`, `text2img`).
-2. **E8 Explainability, Final Report Package & Live Gradio Demo** (Grad-CAM overlays, mean Y/Cb/Cr DCT spectra, combined E4+E5+E9 robustness curves, paired significance tables, and tested Gradio app).
+* **E8 (Explainability, Publication Package & Live Gradio Demo):** 100% completed (`e8_gradcam_overlays.png`, `e8_mean_dct_spectra_ycbcr.png`, `combined_e4_e5_e9_robustness.png`, `results/results_summary.md`, `app.py` verified 8/8 live predictions, 10/10 Section 8 checklist items passed).
+* **E9 (Publishable Novelty — 3-Seed `e9_b` & `e9_full` + `e9_a` + E4 + Gate $\alpha(x)$ + E6 + Paired Significance Tests):** 100% completed & synced:
+  * **Clean DFF Test (18k):** **`e9_b` `0.9980 ± 0.0001` (EER `2.12% ± 0.03%` — #1 overall!)**, `e9_a` `0.9977` (1s), `e9_full` `0.9945 ± 0.0002` (EER `3.46% ± 0.12%`).
+  * **E4 13 Distortions:** `e9_full` maintains **`>= 0.9700` AUC across all 13/13 distortions** (`jpeg_q30 0.9700`, `blur_s2.0 0.9756`, `noise_s0.05 0.9756`, `resize_0.25 0.9733`).
+  * **E6 Cross-Dataset Zero-Shot:** **`e9_b` reaches `0.7880` AUC on Kaggle 140k** (`+5.42%` over Frozen CLIP, `+31%` over CNNs, **`1.71%` Real-vs-Real FPR**); `e9_full` reaches **`0.5470` AUC on OpenFake**.

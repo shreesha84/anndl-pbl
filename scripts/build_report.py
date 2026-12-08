@@ -297,9 +297,15 @@ def build_tables_and_report() -> None:
     t6 = pd.DataFrame(t6_rows)
     t6.to_csv(TAB_DIR / "table6_e3_logo_per_fold.csv", index=False)
 
-    # --- Table 7: Paired Bootstrap & McNemar Significance Tests ---
+    # --- Table 7: Paired Bootstrap & McNemar Significance Tests (E9 Clean/E4/E6) ---
     t7 = pd.read_csv(EDA_DIR / "e9_significance_tests.csv")
     t7.to_csv(TAB_DIR / "table7_e9_significance_tests.csv", index=False)
+
+    # --- Table 8: E3 LOGO Paired Significance Tests (if generated) ---
+    e3_sig_path = EDA_DIR / "e3_significance_tests.csv"
+    t8 = pd.read_csv(e3_sig_path) if e3_sig_path.is_file() else pd.DataFrame()
+    if not t8.empty:
+        t8.to_csv(TAB_DIR / "table8_e3_significance_tests.csv", index=False)
 
     # --- OpenFake Discard Log ---
     discard_log = json.loads((EDA_DIR / "e6_openfake_discard_log.json").read_text(encoding="utf-8"))
@@ -351,7 +357,13 @@ def build_tables_and_report() -> None:
         "",
         "## 7. Paired Bootstrap (1,000 Resamples) & Exact McNemar Significance Tests",
         "",
+        "### 7a. In-Domain Clean, E4 Distortions & E6 Cross-Dataset",
+        "",
         _md(t7),
+        "",
+        "### 7b. E3 Strict 3-Fold LOGO (Unseen-Generator Generalization)",
+        "",
+        _md(t8),
         "",
         "## 8. E8 Explainability (Grad-CAM & Mean YCbCr 2D DCT Spectra) + Live Gradio Verification",
         "",

@@ -1,4 +1,16 @@
 Held-Out Generator,Model,Seeds,ROC-AUC,EER,Acc@tau_val,Acc@tau_oracle
 inpainting,clip_vit_l14,1s (indic.),0.9962,3.17%,96.70%,97.00%
+inpainting,efficientnet_b0,1s (indic.),0.9707,9.07%,89.20%,91.02%
+inpainting,dual_branch,1s (indic.),0.9865,6.13%,92.40%,93.92%
+inpainting,e9_b,1s (indic.),0.9986,1.88%,98.11%,98.24%
+inpainting,e9_full,1s (indic.),0.9951,3.36%,96.41%,96.74%
 insight,clip_vit_l14,1s (indic.),0.9657,9.89%,88.38%,90.47%
+insight,efficientnet_b0,1s (indic.),0.8470,23.66%,62.72%,76.73%
+insight,dual_branch,1s (indic.),0.8773,20.66%,62.50%,79.52%
+insight,e9_b,1s (indic.),0.9791,7.33%,89.84%,92.81%
+insight,e9_full,1s (indic.),0.9668,9.39%,88.84%,90.78%
 text2img,clip_vit_l14,1s (indic.),0.9529,12.07%,82.34%,88.08%
+text2img,efficientnet_b0,1s (indic.),0.9534,12.24%,84.07%,87.96%
+text2img,dual_branch,1s (indic.),0.9769,7.87%,88.88%,92.33%
+text2img,e9_b,1s (indic.),0.9863,6.04%,90.17%,94.12%
+text2img,e9_full,1s (indic.),0.9675,9.92%,87.16%,90.18%

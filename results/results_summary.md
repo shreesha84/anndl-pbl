@@ -83,13 +83,27 @@ Static 2D DCT (`E2 dual_branch`) collapses to random chance under `noise_s0.05` 
 
 ## 6. E3 Strict 3-Fold Leave-One-Generator-Out (Per-Fold, Never Averaged)
 
-| Held-Out Generator   | Model        | Seeds       |   ROC-AUC | EER    | Acc@tau_val   | Acc@tau_oracle   |
-|:---------------------|:-------------|:------------|----------:|:-------|:--------------|:-----------------|
-| inpainting           | clip_vit_l14 | 1s (indic.) |    0.9962 | 3.17%  | 96.70%        | 97.00%           |
-| insight              | clip_vit_l14 | 1s (indic.) |    0.9657 | 9.89%  | 88.38%        | 90.47%           |
-| text2img             | clip_vit_l14 | 1s (indic.) |    0.9529 | 12.07% | 82.34%        | 88.08%           |
+| Held-Out Generator   | Model           | Seeds       |   ROC-AUC | EER    | Acc@tau_val   | Acc@tau_oracle   |
+|:---------------------|:----------------|:------------|----------:|:-------|:--------------|:-----------------|
+| inpainting           | clip_vit_l14    | 1s (indic.) |    0.9962 | 3.17%  | 96.70%        | 97.00%           |
+| inpainting           | efficientnet_b0 | 1s (indic.) |    0.9707 | 9.07%  | 89.20%        | 91.02%           |
+| inpainting           | dual_branch     | 1s (indic.) |    0.9865 | 6.13%  | 92.40%        | 93.92%           |
+| inpainting           | e9_b            | 1s (indic.) |    0.9986 | 1.88%  | 98.11%        | 98.24%           |
+| inpainting           | e9_full         | 1s (indic.) |    0.9951 | 3.36%  | 96.41%        | 96.74%           |
+| insight              | clip_vit_l14    | 1s (indic.) |    0.9657 | 9.89%  | 88.38%        | 90.47%           |
+| insight              | efficientnet_b0 | 1s (indic.) |    0.847  | 23.66% | 62.72%        | 76.73%           |
+| insight              | dual_branch     | 1s (indic.) |    0.8773 | 20.66% | 62.50%        | 79.52%           |
+| insight              | e9_b            | 1s (indic.) |    0.9791 | 7.33%  | 89.84%        | 92.81%           |
+| insight              | e9_full         | 1s (indic.) |    0.9668 | 9.39%  | 88.84%        | 90.78%           |
+| text2img             | clip_vit_l14    | 1s (indic.) |    0.9529 | 12.07% | 82.34%        | 88.08%           |
+| text2img             | efficientnet_b0 | 1s (indic.) |    0.9534 | 12.24% | 84.07%        | 87.96%           |
+| text2img             | dual_branch     | 1s (indic.) |    0.9769 | 7.87%  | 88.88%        | 92.33%           |
+| text2img             | e9_b            | 1s (indic.) |    0.9863 | 6.04%  | 90.17%        | 94.12%           |
+| text2img             | e9_full         | 1s (indic.) |    0.9675 | 9.92%  | 87.16%        | 90.18%           |
 
 ## 7. Paired Bootstrap (1,000 Resamples) & Exact McNemar Significance Tests
+
+### 7a. In-Domain Clean, E4 Distortions & E6 Cross-Dataset
 
 | comparison                                 |   auc_a |   auc_b |   delta_auc |   delta_ci_low |   delta_ci_high |   boot_p |   mcnemar_n10 |   mcnemar_n01 |   mcnemar_p |
 |:-------------------------------------------|--------:|--------:|------------:|---------------:|----------------:|---------:|--------------:|--------------:|------------:|
@@ -108,6 +122,29 @@ Static 2D DCT (`E2 dual_branch`) collapses to random chance under `noise_s0.05` 
 | E6 Kaggle 140k: e9_b vs e9_a               | 0.78797 | 0.75519 |     0.03278 |        0.02922 |         0.03616 | 0.000999 |           587 |           871 |    0        |
 | E6 OpenFake: e9_full vs E2 dual_branch     | 0.54695 | 0.45603 |     0.09093 |        0.06595 |         0.11595 | 0.000999 |           415 |           321 |    0.000599 |
 | E6 OpenFake: e9_full vs e9_b (Debiasing)   | 0.54695 | 0.4871  |     0.05985 |        0.04361 |         0.075   | 0.000999 |           313 |           106 |    0        |
+
+### 7b. E3 Strict 3-Fold LOGO (Unseen-Generator Generalization)
+
+| comparison                             |   auc_a |   auc_b |   delta_auc |   delta_ci_low |   delta_ci_high |   boot_p |   mcnemar_n10 |   mcnemar_n01 |   mcnemar_p |
+|:---------------------------------------|--------:|--------:|------------:|---------------:|----------------:|---------:|--------------:|--------------:|------------:|
+| inpainting: e9_b vs efficientnet_b0    | 0.99857 | 0.97069 |     0.02788 |        0.02504 |         0.03088 | 0.000999 |           918 |           115 |    0        |
+| inpainting: e9_b vs dual_branch        | 0.99857 | 0.98646 |     0.01211 |        0.01049 |         0.01388 | 0.000999 |           635 |           121 |    0        |
+| inpainting: e9_b vs clip_vit_l14       | 0.99857 | 0.99623 |     0.00235 |        0.00182 |         0.00299 | 0.000999 |           202 |            74 |    0        |
+| inpainting: e9_full vs efficientnet_b0 | 0.9951  | 0.97069 |     0.02441 |        0.02163 |         0.02731 | 0.000999 |           852 |           203 |    0        |
+| inpainting: e9_full vs dual_branch     | 0.9951  | 0.98646 |     0.00864 |        0.00699 |         0.01041 | 0.000999 |           576 |           216 |    0        |
+| inpainting: e9_full vs clip_vit_l14    | 0.9951  | 0.99623 |    -0.00113 |       -0.00188 |        -0.00033 | 0.003996 |           174 |           200 |    0.196042 |
+| insight: e9_b vs efficientnet_b0       | 0.97908 | 0.84696 |     0.13212 |        0.12461 |         0.13995 | 0.000999 |          2698 |           257 |    0        |
+| insight: e9_b vs dual_branch           | 0.97908 | 0.87727 |     0.10181 |        0.09466 |         0.10849 | 0.000999 |          2707 |           244 |    0        |
+| insight: e9_b vs clip_vit_l14          | 0.97908 | 0.96571 |     0.01337 |        0.01107 |         0.0161  | 0.000999 |           318 |           186 |    0        |
+| insight: e9_full vs efficientnet_b0    | 0.96679 | 0.84696 |     0.11983 |        0.11195 |         0.12753 | 0.000999 |          2639 |           288 |    0        |
+| insight: e9_full vs dual_branch        | 0.96679 | 0.87727 |     0.08951 |        0.08243 |         0.09631 | 0.000999 |          2662 |           289 |    0        |
+| insight: e9_full vs clip_vit_l14       | 0.96679 | 0.96571 |     0.00108 |       -0.00103 |         0.00326 | 0.308691 |           267 |           225 |    0.064432 |
+| text2img: e9_b vs efficientnet_b0      | 0.98634 | 0.95345 |     0.03289 |        0.02923 |         0.03648 | 0.000999 |          1074 |           525 |    0        |
+| text2img: e9_b vs dual_branch          | 0.98634 | 0.97693 |     0.00941 |        0.00645 |         0.01209 | 0.000999 |           746 |           630 |    0.001923 |
+| text2img: e9_b vs clip_vit_l14         | 0.98634 | 0.95293 |     0.03342 |        0.0306  |         0.03645 | 0.000999 |           854 |           150 |    0        |
+| text2img: e9_full vs efficientnet_b0   | 0.96749 | 0.95345 |     0.01404 |        0.00978 |         0.0179  | 0.000999 |           946 |           668 |    0        |
+| text2img: e9_full vs dual_branch       | 0.96749 | 0.97693 |    -0.00944 |       -0.01292 |        -0.0061  | 0.000999 |           616 |           771 |    3.5e-05  |
+| text2img: e9_full vs clip_vit_l14      | 0.96749 | 0.95293 |     0.01456 |        0.0118  |         0.01745 | 0.000999 |           689 |           256 |    0        |
 
 ## 8. E8 Explainability (Grad-CAM & Mean YCbCr 2D DCT Spectra) + Live Gradio Verification
 
