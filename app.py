@@ -1,13 +1,15 @@
-"""Forensic Deepfake Image Inspector — FastAPI Workbench & Verified Inference Engine.
+"""Deepfake Forensic Inspector — FastAPI Studio Workbench & Verified Inference Engine.
 
-Serves a 4-tab forensic & research workstation (`web/index.html`):
-  1. Inspect: Single-image analysis, live E4 distortion stress-test, live Grad-CAM (E2/E5),
-     multi-model side-by-side comparison, YuNet 224x224 crop, 2D DCT spectrum, & session history.
-  2. Benchmarks: Live tables served directly from `results/tables/*.csv`.
-  3. Figures: Publication figures gallery served from `results/figures/*.png`.
-  4. Methodology: Architecture overview, honest E9 hypothesis scorecard, & limitations.
+Serves the 4-tab Forensic Studio UI (`web/index.html`):
+  1. Inspect: Single-image analysis, one-click built-in sample faces, interactive split-curtain
+     viewer (Face <-> Grad-CAM / Y-Cb-Cr 2D DCT), live Grad-CAM opacity scrubber, 1-click
+     4-level distortion stress-test curve, cross-model comparison, & session history.
+  2. Benchmarks: Interactive E3 LOGO grouped bar chart, color-coded distortion heatmap matrix,
+     and all 8 verified CSV result tables from `results/tables/`.
+  3. Figures: Publication figures gallery from `results/figures/` with full-res lightbox.
+  4. Methodology: Architecture overview, honest hypothesis scorecard, & limitations.
 
-Preserves `predict_image(pil_img, model_choice)` for automated E8 verification scripts.
+Preserves `predict_image(pil_img, model_choice)` for automated verification scripts.
 """
 
 import base64
@@ -31,6 +33,7 @@ from src.eval.distortions import apply_fixed_distortion
 
 CKPT_DIR = REPO_ROOT / "outputs" / "deepfake_project" / "checkpoints"
 WEB_DIR = REPO_ROOT / "web"
+SAMPLES_DIR = WEB_DIR / "samples"
 RESULTS_DIR = REPO_ROOT / "results"
 TABLES_DIR = RESULTS_DIR / "tables"
 FIGURES_DIR = RESULTS_DIR / "figures"
@@ -46,6 +49,13 @@ DISTORTION_PRESETS: Dict[str, Tuple[Optional[str], Optional[float], str]] = {
     "resize_0.50": ("resize", 0.50, "Down-Up Resize 0.50×"),
     "resize_0.25": ("resize", 0.25, "Down-Up Resize 0.25× (Severe)"),
 }
+
+BUILT_IN_SAMPLES: List[Dict[str, str]] = [
+    {"id": "real_wiki", "label": "Real (Wiki)", "ground_truth": "Authentic", "filename": "sample_real_wiki.png"},
+    {"id": "fake_inpainting", "label": "Fake (Inpainting)", "ground_truth": "Synthetic", "filename": "sample_fake_inpainting.png"},
+    {"id": "fake_insight", "label": "Fake (Face-Swap)", "ground_truth": "Synthetic", "filename": "sample_fake_insight.png"},
+    {"id": "fake_text2img", "label": "Fake (Diffusion)", "ground_truth": "Synthetic", "filename": "sample_fake_text2img.png"},
+]
 
 MODEL_CHOICES: Dict[str, Dict[str, Any]] = {
     "E9-full (Spectrum-Gated CLIP + YCbCr DCT + Debiasing)": {
@@ -134,27 +144,40 @@ def crop_face_224(pil_img: Image.Image) -> Tuple[np.ndarray, str]:
     return crop_224, status
 
 
-def compute_log_dct_preview(rgb_224: np.ndarray) -> Image.Image:
-    """Compute a clean visual heatmap of the 2D log-magnitude DCT spectrum (luminance Y)."""
-    gray = (
-        0.299 * rgb_224[:, :, 0].astype(np.float32)
-        + 0.587 * rgb_224[:, :, 1].astype(np.float32)
-        + 0.114 * rgb_224[:, :, 2].astype(np.float32)
-    ) / 255.0
-    dct = cv2.dct(gray)
+def _channel_to_dct_img(ch01: np.ndarray) -> Image.Image:
+    dct = cv2.dct(ch01.astype(np.float32))
     log_mag = np.log(np.abs(dct) + 1e-6)
     lo, hi = np.percentile(log_mag, [2, 99])
-    norm = np.clip((log_mag - lo) / max(hi - lo, 1e-6), 0.0, 1.0)
+    norm = np.clip((log_mag - lo) / max(float(hi - lo), 1e-6), 0.0, 1.0)
     vis_u8 = (norm * 255.0).astype(np.uint8)
     colored_bgr = cv2.applyColorMap(vis_u8, cv2.COLORMAP_INFERNO)
     return Image.fromarray(cv2.cvtColor(colored_bgr, cv2.COLOR_BGR2RGB))
 
 
-def _compute_live_gradcam_overlay(
+def compute_ycbcr_dct_previews(rgb_224: np.ndarray) -> Dict[str, Image.Image]:
+    """Compute visual 2D log-magnitude DCT heatmaps for Y, Cb, and Cr channels (ITU-R BT.601)."""
+    r = rgb_224[:, :, 0].astype(np.float32) / 255.0
+    g = rgb_224[:, :, 1].astype(np.float32) / 255.0
+    b = rgb_224[:, :, 2].astype(np.float32) / 255.0
+    y = np.clip(0.299 * r + 0.587 * g + 0.114 * b, 0.0, 1.0)
+    cb = np.clip(-0.168736 * r - 0.331264 * g + 0.5 * b + 0.5, 0.0, 1.0)
+    cr = np.clip(0.5 * r - 0.418688 * g - 0.081312 * b + 0.5, 0.0, 1.0)
+    return {
+        "y": _channel_to_dct_img(y),
+        "cb": _channel_to_dct_img(cb),
+        "cr": _channel_to_dct_img(cr),
+    }
+
+
+def compute_log_dct_preview(rgb_224: np.ndarray) -> Image.Image:
+    """Backward-compatible luminance (Y) 2D log-magnitude DCT preview."""
+    return compute_ycbcr_dct_previews(rgb_224)["y"]
+
+
+def _compute_live_gradcam(
     model: Any, rgb_224: np.ndarray, rgb_t: Any, gray_t: Any, mode: str
-) -> Image.Image:
-    """Compute live Grad-CAM on the (B, 1280, 7, 7) EfficientNet-B0 spatial conv layer."""
-    import torch
+) -> Tuple[Image.Image, Image.Image]:
+    """Return `(blended_overlay_pil, raw_heatmap_pil)` from the `(B, 1280, 7, 7)` conv layer."""
     import torch.nn.functional as F
 
     activations: List[Any] = []
@@ -184,7 +207,7 @@ def _compute_live_gradcam_overlay(
     heat_bgr = cv2.applyColorMap((np.clip(cam_np, 0.0, 1.0) * 255.0).astype(np.uint8), cv2.COLORMAP_JET)
     heat_rgb = cv2.cvtColor(heat_bgr, cv2.COLOR_BGR2RGB)
     blended = np.clip(0.55 * rgb_224.astype(np.float32) + 0.45 * heat_rgb.astype(np.float32), 0, 255).astype(np.uint8)
-    return Image.fromarray(blended)
+    return Image.fromarray(blended), Image.fromarray(heat_rgb)
 
 
 def _pil_to_data_uri(img: Image.Image) -> str:
@@ -262,8 +285,9 @@ def analyze_pil_image(
     model_choice: str,
     distortion_key: str = "none",
     include_gradcam: bool = True,
+    include_visuals: bool = True,
 ) -> Dict[str, Any]:
-    """Structured inference returning probabilities, calibrated verdict, gate alpha, Grad-CAM, and evidence PNGs."""
+    """Structured inference returning probabilities, calibrated verdict, gate alpha, Grad-CAM, and Y/Cb/Cr DCT."""
     import torch
     from src.data.datasets import rgb_uint8_to_dct_gray_tensor, rgb_uint8_to_imagenet_tensor
 
@@ -276,13 +300,14 @@ def analyze_pil_image(
     if dist_family is not None and dist_param is not None:
         crop_224 = apply_fixed_distortion(crop_224, dist_family, dist_param, sample_idx=42)
 
-    dct_vis = compute_log_dct_preview(crop_224)
+    dct_maps = compute_ycbcr_dct_previews(crop_224) if include_visuals else {}
     bundle = _load_model_bundle(model_choice)
     dev = bundle["dev"]
     tau_val = bundle["tau_val"]
 
     alpha_val: Optional[float] = None
     gradcam_img: Optional[Image.Image] = None
+    gradcam_heat: Optional[Image.Image] = None
 
     with torch.no_grad():
         if bundle["kind"] == "e9":
@@ -305,10 +330,10 @@ def analyze_pil_image(
                 out = bundle["model"](gray_t)
             logit = float(out["main"].squeeze().item())
 
-    if bundle["kind"] == "cnn" and include_gradcam and bundle["mode"] in ("dual", "spatial"):
+    if bundle["kind"] == "cnn" and include_gradcam and include_visuals and bundle["mode"] in ("dual", "spatial"):
         rgb_t_gc = rgb_uint8_to_imagenet_tensor(crop_224).unsqueeze(0).to(dev)
         gray_t_gc = rgb_uint8_to_dct_gray_tensor(crop_224).unsqueeze(0).to(dev)
-        gradcam_img = _compute_live_gradcam_overlay(bundle["model"], crop_224, rgb_t_gc, gray_t_gc, bundle["mode"])
+        gradcam_img, gradcam_heat = _compute_live_gradcam(bundle["model"], crop_224, rgb_t_gc, gray_t_gc, bundle["mode"])
 
     elapsed_ms = int(round((time.perf_counter() - t0) * 1000.0))
     prob_fake = float(1.0 / (1.0 + np.exp(-np.clip(logit, -60.0, 60.0))))
@@ -326,9 +351,11 @@ def analyze_pil_image(
         "device": dev.type,
         "elapsed_ms": elapsed_ms,
         "model_choice": model_choice,
-        "crop_img": Image.fromarray(crop_224),
-        "dct_img": dct_vis,
+        "crop_img": Image.fromarray(crop_224) if include_visuals else None,
+        "dct_img": dct_maps.get("y"),
+        "dct_maps": dct_maps,
         "gradcam_img": gradcam_img,
+        "gradcam_heat": gradcam_heat,
     }
 
 
@@ -360,8 +387,7 @@ def _read_csv_table(csv_path: Path) -> Dict[str, Any]:
     if not csv_path.is_file():
         return {"columns": [], "rows": []}
     with csv_path.open("r", encoding="utf-8", newline="") as f:
-        reader = csv.reader(f)
-        rows = list(reader)
+        rows = list(csv.reader(f))
     if not rows:
         return {"columns": [], "rows": []}
     return {"columns": rows[0], "rows": rows[1:]}
@@ -399,7 +425,12 @@ def create_fastapi_app() -> Any:
                     }
                 )
         distortions = [{"key": k, "label": v[2]} for k, v in DISTORTION_PRESETS.items()]
-        return JSONResponse({"models": items, "distortions": distortions})
+        samples = [
+            {**s, "url": f"/static/samples/{s['filename']}"}
+            for s in BUILT_IN_SAMPLES
+            if (SAMPLES_DIR / s["filename"]).is_file()
+        ]
+        return JSONResponse({"models": items, "distortions": distortions, "samples": samples})
 
     @api.get("/api/benchmarks")
     async def get_benchmarks() -> JSONResponse:
@@ -411,7 +442,7 @@ def create_fastapi_app() -> Any:
             ("ablations", "E7 Architectural Ablations (50k Subset)", "Contribution of frequency branch, spatial branch, and auxiliary heads.", "table5_e7_ablations.csv"),
             ("e0_shortcuts", "E0 Forensic Metadata Shortcuts", "Raw image dimensions, file size, and format alone leak DFF labels.", "table1_e0_shortcuts.csv"),
             ("sig_e9", "Paired Significance Tests — Clean / E4 / E6", "1,000-sample paired bootstrap ΔAUC and exact McNemar p-values.", "table7_e9_significance_tests.csv"),
-            ("sig_e3", "Paired Significance Tests — E3 3-Fold LOGO", "Per-fold statistical significance of E9-b and E9-full vs all baselines.", "table8_e3_significance_tests.csv"),
+            ("sig_e3", "Paired Significance Tests — E3 3-Fold LOGO", "Per-fold statistical significance of Hybrid Clean and Robust vs all baselines.", "table8_e3_significance_tests.csv"),
         ]
         tables = []
         for tid, title, subtitle, filename in table_specs:
@@ -421,38 +452,38 @@ def create_fastapi_app() -> Any:
         figures = [
             {
                 "id": "combined_robustness",
-                "title": "Combined E4 + E5 + E9 Distortion Robustness Curves",
-                "caption": "Clean CNNs (E1/E2) collapse to 0.50 AUC under Gaussian noise σ=0.05 while Frozen CLIP holds at 0.925 and E9-full / E5 Dual-Branch stay ≥0.970 across all 13 distortions.",
+                "title": "Combined Distortion Robustness Curves (E4 / E5 / E9)",
+                "caption": "Clean CNNs collapse to 0.50 AUC under Gaussian noise σ=0.05 while Frozen CLIP holds at 0.925 and Robust Hybrid / Robust Dual-Branch stay ≥0.970 across all 13 distortions.",
                 "url": "/results-figures/combined_e4_e5_e9_robustness.png",
             },
             {
                 "id": "e8_dct_spectra",
-                "title": "E8 Mean 2D Log-Magnitude YCbCr DCT Spectra (2,000 Test Images)",
+                "title": "Mean 2D Log-Magnitude YCbCr DCT Spectra (2,000 Test Images)",
                 "caption": "Luminance (Y) reveals opposite generator traces (smoothing in insight vs high-frequency excess in text2img), while Cb/Cr chroma channels expose a shared +1.0 log-magnitude energy surge across all 3 fake generators.",
                 "url": "/results-figures/e8_mean_dct_spectra_ycbcr.png",
             },
             {
                 "id": "e9_gate_alpha",
-                "title": "E9 Spectrum Gate α(x) & ROC-AUC Across E4 Distortions",
-                "caption": "Gate α(x) remains non-collapsed across all 13 distortions; E9-full stabilizes around α ≈ 0.24–0.25 (~75% CLIP / ~25% YCbCr DCT) rather than shifting dynamically under distortion.",
+                "title": "Spectrum Gate α(x) & ROC-AUC Across Distortions",
+                "caption": "Gate α(x) remains non-collapsed across all 13 distortions; Robust Hybrid stabilizes around α ≈ 0.24–0.25 (~75% CLIP / ~25% YCbCr DCT).",
                 "url": "/results-figures/e9_gate_alpha_vs_distortion.png",
             },
             {
                 "id": "e8_gradcam",
-                "title": "E8 Grad-CAM Visual Explanations on (B, 1280, 7, 7) Spatial Features",
-                "caption": "Comparison of E1 EfficientNet-B0 vs E2 Dual-Branch spatial attention across wiki real and inpainting, insight, and text2img fakes.",
+                "title": "Grad-CAM Visual Explanations on (B, 1280, 7, 7) Spatial Features",
+                "caption": "Comparison of EfficientNet-B0 vs Dual-Branch spatial attention across real wiki and inpainting, insight, and text2img fakes.",
                 "url": "/results-figures/e8_gradcam_overlays.png",
             },
             {
                 "id": "e0_forensics",
-                "title": "E0 Forensic Metadata Shortcut Distributions",
+                "title": "Forensic Metadata Shortcut Distributions (E0)",
                 "caption": "All 90,000 DFF fakes are fixed 512×512 RGB JPEGs while wiki reals vary widely in size and include 2,840 grayscale photos (9.5%) vs 0% of fakes.",
                 "url": "/results-figures/e0_forensic_distributions.png",
             },
             {
                 "id": "e4_baselines",
-                "title": "E4 Clean-Trained Baseline Robustness Curves",
-                "caption": "Baseline frequency-vs-semantic crossover motivating our E9 hybrid design.",
+                "title": "Clean-Trained Baseline Robustness Curves (E4)",
+                "caption": "Baseline frequency-vs-semantic crossover motivating our Spectrum-Gated Hybrid design.",
                 "url": "/results-figures/e4_robustness_curves.png",
             },
         ]
@@ -482,6 +513,7 @@ def create_fastapi_app() -> Any:
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc))
 
+        dct_y_uri = _pil_to_data_uri(res["dct_maps"]["y"])
         return JSONResponse(
             {
                 "is_fake": res["is_fake"],
@@ -497,8 +529,12 @@ def create_fastapi_app() -> Any:
                 "model_choice": res["model_choice"],
                 "short_name": MODEL_CHOICES[model_choice]["short_name"],
                 "crop_png_b64": _pil_to_data_uri(res["crop_img"]),
-                "dct_png_b64": _pil_to_data_uri(res["dct_img"]),
+                "dct_png_b64": dct_y_uri,
+                "dct_y_png_b64": dct_y_uri,
+                "dct_cb_png_b64": _pil_to_data_uri(res["dct_maps"]["cb"]),
+                "dct_cr_png_b64": _pil_to_data_uri(res["dct_maps"]["cr"]),
                 "gradcam_png_b64": _pil_to_data_uri(res["gradcam_img"]) if res["gradcam_img"] is not None else None,
+                "gradcam_heat_png_b64": _pil_to_data_uri(res["gradcam_heat"]) if res["gradcam_heat"] is not None else None,
             }
         )
 
@@ -522,7 +558,7 @@ def create_fastapi_app() -> Any:
         ]
         results = []
         for k in keys:
-            res = analyze_pil_image(pil_img, k, distortion_key=distortion_key, include_gradcam=False)
+            res = analyze_pil_image(pil_img, k, distortion_key=distortion_key, include_gradcam=False, include_visuals=False)
             results.append(
                 {
                     "model_choice": k,
@@ -535,6 +571,43 @@ def create_fastapi_app() -> Any:
                 }
             )
         return JSONResponse({"distortion_label": DISTORTION_PRESETS.get(distortion_key, (None, None, "Clean"))[2], "results": results})
+
+    @api.post("/api/stress-test")
+    async def stress_test(request: Request) -> JSONResponse:
+        form = await request.form()
+        file = form.get("file")
+        model_choice = str(form.get("model_choice", ""))
+        if model_choice not in MODEL_CHOICES:
+            raise HTTPException(status_code=400, detail=f"Unknown model: {model_choice}")
+        if file is None or not hasattr(file, "read"):
+            raise HTTPException(status_code=400, detail="Missing image file.")
+        raw = await file.read()
+        try:
+            pil_img = Image.open(io.BytesIO(raw)).convert("RGB")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not decode image: {exc}")
+
+        stages = [
+            ("none", "Clean"),
+            ("jpeg_q30", "JPEG q30"),
+            ("blur_s2.0", "Blur σ=2.0"),
+            ("noise_s0.05", "Noise σ=0.05"),
+        ]
+        points = []
+        for key, short_label in stages:
+            res = analyze_pil_image(pil_img, model_choice, distortion_key=key, include_gradcam=False, include_visuals=False)
+            points.append(
+                {
+                    "key": key,
+                    "label": short_label,
+                    "prob_fake": res["prob_fake"],
+                    "is_fake": res["is_fake"],
+                    "tau_val": res["tau_val"],
+                    "alpha": res["alpha"],
+                    "elapsed_ms": res["elapsed_ms"],
+                }
+            )
+        return JSONResponse({"short_name": MODEL_CHOICES[model_choice]["short_name"], "points": points})
 
     return api
 

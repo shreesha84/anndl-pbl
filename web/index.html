@@ -3,15 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Deepfake Forensic Inspector</title>
+  <title>Deepfake Forensic Inspector — Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-left">
-      <span class="brand-mark" aria-hidden="true"></span>
+      <div class="brand-logo" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <circle cx="12" cy="11" r="2.5"/>
+        </svg>
+      </div>
       <span class="brand-title">Deepfake Forensic Inspector</span>
-      <span class="brand-tag mono">v1.0</span>
+      <span class="brand-tag mono">v2.0</span>
     </div>
 
     <nav class="nav-tabs" role="tablist" aria-label="Workspace sections">
@@ -29,10 +37,23 @@
     </div>
   </header>
 
+  <!-- Subtle Research Telemetry Strip -->
+  <div class="telemetry-strip">
+    <div class="telemetry-strip-inner">
+      <div class="ts-item"><span class="ts-dot ts-blue"></span><strong>120,000</strong> Face Corpus (Zero-Leakage)</div>
+      <div class="ts-sep"></div>
+      <div class="ts-item"><span class="ts-dot ts-teal"></span><strong>0.9980</strong> Clean ROC-AUC (3 Seeds)</div>
+      <div class="ts-sep"></div>
+      <div class="ts-item"><span class="ts-dot ts-indigo"></span><strong>3 / 3 #1</strong> Unseen-Generator LOGO</div>
+      <div class="ts-sep"></div>
+      <div class="ts-item"><span class="ts-dot ts-amber"></span><strong>&ge; 0.970</strong> Across All 13 Distortions</div>
+    </div>
+  </div>
+
   <!-- TAB 1: INSPECT -->
   <main class="view active" id="view-inspect">
     <div class="workbench">
-      <!-- Left Column: Upload & Controls -->
+      <!-- Left Column: Sample Selection & Controls -->
       <section class="panel input-panel">
         <div class="panel-header">
           <h2>Input Sample</h2>
@@ -42,15 +63,26 @@
         <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload or drop a face image">
           <input type="file" id="fileInput" accept="image/*" hidden />
           <div class="dropzone-empty" id="dropzoneEmpty">
-            <svg class="upload-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-              <polyline points="17 8 12 3 7 8"/>
-              <line x1="12" y1="3" x2="12" y2="15"/>
-            </svg>
+            <div class="upload-badge">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+            </div>
             <p class="drop-title">Drop a face image, click to browse, or paste (Ctrl+V)</p>
-            <p class="drop-hint">PNG, JPEG, or WebP &middot; Inference runs locally on your machine</p>
+            <p class="drop-hint">PNG, JPEG, or WebP &middot; Local inference with YuNet alignment</p>
           </div>
           <img id="previewImg" class="preview-img" alt="Uploaded input preview" hidden />
+        </div>
+
+        <!-- One-Click Built-In Samples -->
+        <div class="samples-section">
+          <div class="samples-label">
+            <span>Quick Verified Samples</span>
+            <span class="samples-hint">Click to load &amp; analyze instantly</span>
+          </div>
+          <div class="samples-grid" id="samplesGrid"></div>
         </div>
 
         <div class="meta-strip" id="inputMeta" hidden>
@@ -81,7 +113,8 @@
 
         <div class="action-row">
           <button type="button" class="primary-btn" id="analyzeBtn" disabled>Run Analysis</button>
-          <button type="button" class="secondary-btn" id="compareBtn" disabled>Compare All Models</button>
+          <button type="button" class="secondary-btn" id="compareBtn" disabled>Compare All</button>
+          <button type="button" class="secondary-btn" id="stressBtn" disabled>4-Level Curve</button>
         </div>
 
         <details class="model-card" id="modelCard">
@@ -90,7 +123,7 @@
         </details>
       </section>
 
-      <!-- Right Column: Forensic Readout -->
+      <!-- Right Column: Forensic Studio Output -->
       <section class="panel output-panel">
         <div class="panel-header">
           <h2>Forensic Readout</h2>
@@ -98,61 +131,63 @@
         </div>
 
         <div class="empty-output" id="outputEmpty">
-          <p class="empty-title">Awaiting image sample</p>
-          <p class="empty-sub">Upload a face image on the left, optionally select a distortion stress-test (JPEG, blur, noise, resize), and click <strong>Run Analysis</strong> or <strong>Compare All Models</strong>.</p>
+          <div class="empty-visual">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+          </div>
+          <p class="empty-title">Ready for Forensic Inspection</p>
+          <p class="empty-sub">Click any <strong>Quick Verified Sample</strong> on the left or upload your own face photo to inspect the calibrated probability gauge, live Grad-CAM split-curtain, and Y/Cb/Cr 2D DCT spectra.</p>
         </div>
 
         <div class="error-banner" id="errorBanner" hidden></div>
 
         <div class="results-body" id="resultsBody" hidden>
-          <div class="verdict-block">
-            <div class="verdict-top">
-              <div>
-                <div class="eyebrow">Classification Verdict</div>
-                <div class="verdict-row">
-                  <span class="verdict-badge" id="verdictBadge">—</span>
-                  <span class="verdict-desc" id="verdictDesc">—</span>
+          <!-- Instrument Row: Precision SVG Arc Gauge + Verdict & Telemetry -->
+          <div class="instrument-row">
+            <div class="gauge-wrap">
+              <svg class="arc-gauge" viewBox="0 0 200 120" aria-label="Synthetic probability gauge">
+                <path class="gauge-bg" d="M 20 104 A 80 80 0 0 1 180 104" fill="none" stroke-width="12" stroke-linecap="round"/>
+                <path class="gauge-arc" id="gaugeArc" d="M 20 104 A 80 80 0 0 1 180 104" fill="none" stroke-width="12" stroke-linecap="round" stroke-dasharray="251.33" stroke-dashoffset="251.33"/>
+                <line class="gauge-tau-tick" id="gaugeTauTick" x1="100" y1="16" x2="100" y2="32" stroke-width="2.5" stroke-linecap="round"/>
+                <text class="gauge-pct mono" id="gaugePct" x="100" y="84" text-anchor="middle">0.0%</text>
+                <text class="gauge-sub" x="100" y="102" text-anchor="middle">P(SYNTHETIC)</text>
+              </svg>
+              <div class="gauge-scale mono">
+                <span>0.00</span>
+                <span id="tauLabel">&tau; = —</span>
+                <span>1.00</span>
+              </div>
+            </div>
+
+            <div class="verdict-summary">
+              <div class="eyebrow">Classification Verdict</div>
+              <div class="verdict-row">
+                <span class="verdict-badge" id="verdictBadge">—</span>
+                <span class="verdict-desc" id="verdictDesc">—</span>
+              </div>
+              <div class="telemetry-grid">
+                <div class="tel-cell">
+                  <span class="tel-key">P(Authentic)</span>
+                  <span class="tel-val mono" id="probRealVal">—</span>
+                </div>
+                <div class="tel-cell">
+                  <span class="tel-key">Threshold (&tau;<sub>val</sub>)</span>
+                  <span class="tel-val mono" id="tauVal">—</span>
+                </div>
+                <div class="tel-cell">
+                  <span class="tel-key">Face Alignment</span>
+                  <span class="tel-val" id="cropStatusVal">—</span>
+                </div>
+                <div class="tel-cell">
+                  <span class="tel-key">Test Condition</span>
+                  <span class="tel-val" id="conditionVal">—</span>
                 </div>
               </div>
-              <div class="prob-readout">
-                <div class="eyebrow">P(Synthetic)</div>
-                <div class="prob-value mono" id="probFakeVal">0.00%</div>
-              </div>
-            </div>
-
-            <div class="threshold-section">
-              <div class="bar-labels">
-                <span>0.00 (Authentic)</span>
-                <span class="mono" id="tauLabel">Calibrated threshold &tau; = —</span>
-                <span>1.00 (Synthetic)</span>
-              </div>
-              <div class="threshold-track">
-                <div class="threshold-fill" id="thresholdFill"></div>
-                <div class="threshold-tick" id="thresholdTick" title="Calibrated validation threshold (tau_val)"></div>
-                <div class="threshold-marker" id="thresholdMarker"></div>
-              </div>
             </div>
           </div>
 
-          <div class="telemetry-grid">
-            <div class="tel-cell">
-              <span class="tel-key">P(Authentic)</span>
-              <span class="tel-val mono" id="probRealVal">—</span>
-            </div>
-            <div class="tel-cell">
-              <span class="tel-key">Threshold (&tau;<sub>val</sub>)</span>
-              <span class="tel-val mono" id="tauVal">—</span>
-            </div>
-            <div class="tel-cell">
-              <span class="tel-key">Face Alignment</span>
-              <span class="tel-val" id="cropStatusVal">—</span>
-            </div>
-            <div class="tel-cell">
-              <span class="tel-key">Test Condition</span>
-              <span class="tel-val" id="conditionVal">—</span>
-            </div>
-          </div>
-
+          <!-- Spectrum Gate Attribution (E9 models) -->
           <div class="gate-block" id="gateBlock" hidden>
             <div class="gate-header">
               <span class="eyebrow">Spectrum Gate &alpha;(x) Attribution</span>
@@ -168,35 +203,82 @@
             </div>
           </div>
 
-          <div class="evidence-section">
-            <div class="eyebrow">Visual &amp; Spectral Evidence (click to inspect)</div>
-            <div class="evidence-grid" id="evidenceGrid">
-              <figure class="evidence-card" id="cropFigure">
-                <img id="cropImg" alt="YuNet 224x224 aligned face crop" />
-                <figcaption>
-                  <span>Aligned Crop</span>
-                  <span class="mono">224&times;224</span>
-                </figcaption>
-              </figure>
-              <figure class="evidence-card" id="gradcamFigure" hidden>
-                <img id="gradcamImg" alt="Live Grad-CAM spatial overlay" />
-                <figcaption>
-                  <span>Live Grad-CAM</span>
-                  <span class="mono">1280&times;7&times;7</span>
-                </figcaption>
-              </figure>
-              <figure class="evidence-card" id="dctFigure">
-                <img id="dctImg" alt="2D log-magnitude DCT luminance spectrum" />
-                <figcaption>
-                  <span>2D Log-DCT</span>
-                  <span class="mono">Y Channel</span>
-                </figcaption>
-              </figure>
+          <!-- Calibrated Dark-Matte Optical Inspection Viewport -->
+          <div class="viewport-shell">
+            <div class="viewport-toolbar">
+              <div class="vp-modes" id="vpModes">
+                <button type="button" class="vp-btn active" data-mode="split">Split Compare</button>
+                <button type="button" class="vp-btn" data-mode="gradcam" id="vpGradcamBtn" hidden>Grad-CAM Blend</button>
+                <button type="button" class="vp-btn" data-mode="dct_y">DCT: Y</button>
+                <button type="button" class="vp-btn" data-mode="dct_cb">DCT: Cb</button>
+                <button type="button" class="vp-btn" data-mode="dct_cr">DCT: Cr</button>
+              </div>
+              <button type="button" class="vp-zoom-btn" id="vpZoomBtn" title="Open full-resolution lightbox">Expand</button>
+            </div>
+
+            <div class="viewport-stage" id="viewportStage">
+              <!-- Mode A: Interactive Split-Curtain Compare -->
+              <div class="split-canvas" id="splitCanvas">
+                <img id="splitBaseImg" class="vp-img" alt="Aligned 224x224 face crop" />
+                <div class="split-overlay" id="splitOverlay">
+                  <img id="splitTopImg" class="vp-img" alt="Forensic overlay layer" />
+                </div>
+                <div class="split-handle" id="splitHandle">
+                  <div class="split-knob" aria-hidden="true">&harr;</div>
+                </div>
+                <span class="vp-tag vp-tag-left" id="splitLeftTag">Aligned Face</span>
+                <span class="vp-tag vp-tag-right" id="splitRightTag">2D DCT (Y)</span>
+                <input type="range" class="split-range" id="splitRange" min="0" max="100" value="50" aria-label="Drag to compare face and forensic map" />
+              </div>
+
+              <!-- Mode B: Live Grad-CAM Opacity Blend -->
+              <div class="blend-canvas" id="blendCanvas" hidden>
+                <img id="blendBaseImg" class="vp-img" alt="Aligned face base" />
+                <img id="blendHeatImg" class="vp-img blend-heat" alt="Grad-CAM heatmap layer" />
+                <span class="vp-tag vp-tag-left">Grad-CAM (1280&times;7&times;7)</span>
+              </div>
+
+              <!-- Mode C: Single Channel View (Y / Cb / Cr DCT) -->
+              <div class="single-canvas" id="singleCanvas" hidden>
+                <img id="singleImg" class="vp-img" alt="2D log-magnitude DCT spectrum" />
+                <span class="vp-tag vp-tag-left" id="singleTag">2D Log-DCT (Y)</span>
+              </div>
+            </div>
+
+            <!-- Contextual Viewport Footer Control -->
+            <div class="viewport-footer">
+              <div class="vp-footer-left" id="splitControlWrap">
+                <span class="vp-ctl-label">Right Layer:</span>
+                <select id="splitLayerSelect" class="vp-select">
+                  <option value="gradcam">Live Grad-CAM Overlay</option>
+                  <option value="dct_y">2D DCT — Y (Luminance)</option>
+                  <option value="dct_cb">2D DCT — Cb (Blue Chroma)</option>
+                  <option value="dct_cr">2D DCT — Cr (Red Chroma)</option>
+                </select>
+              </div>
+              <div class="vp-footer-left" id="opacityControlWrap" hidden>
+                <span class="vp-ctl-label">Heatmap Opacity:</span>
+                <input type="range" id="opacitySlider" min="0" max="100" value="50" />
+                <span class="mono vp-ctl-val" id="opacityVal">50%</span>
+              </div>
+              <div class="vp-footer-left" id="dctInfoWrap" hidden>
+                <span class="vp-ctl-label" id="dctInfoText">Orthonormal 2D DCT-II log-magnitude spectrum (224&times;224)</span>
+              </div>
+              <span class="mono vp-dims">224&times;224 px</span>
             </div>
           </div>
         </div>
 
-        <!-- Multi-Model Comparison Table -->
+        <!-- Live 4-Level Stress-Test Curve -->
+        <div class="stress-block" id="stressBlock" hidden>
+          <div class="compare-header">
+            <span class="eyebrow">Live 4-Level Distortion Stress-Test</span>
+            <span class="mono compare-cond" id="stressModelName">—</span>
+          </div>
+          <div class="stress-chart-wrap" id="stressChartWrap"></div>
+        </div>
+
+        <!-- Cross-Model Comparison Table -->
         <div class="compare-block" id="compareBlock" hidden>
           <div class="compare-header">
             <span class="eyebrow">Cross-Model Comparison</span>
@@ -246,9 +328,9 @@
           <span class="kpi-sub">Hybrid beats all baselines (p = 0.001)</span>
         </div>
         <div class="kpi-card kpi-indigo">
-          <span class="kpi-label">13-Distortion Robustness</span>
+          <span class="kpi-label">13-Distortion Floor</span>
           <span class="kpi-val mono">&ge; 0.9700</span>
-          <span class="kpi-sub">Debiased Hybrid across JPEG, blur, noise, resize</span>
+          <span class="kpi-sub">Hybrid Robust across JPEG, blur, noise, resize</span>
         </div>
         <div class="kpi-card kpi-amber">
           <span class="kpi-label">Zero-Shot Kaggle 140k</span>
@@ -256,6 +338,15 @@
           <span class="kpi-sub">+31% AUC vs CNNs &middot; 1.71% Real FPR</span>
         </div>
       </div>
+
+      <!-- Interactive E3 3-Fold LOGO Visual Bar Chart -->
+      <section class="panel chart-panel">
+        <div class="panel-header">
+          <h2>Unseen-Generator Generalization — Strict 3-Fold LOGO (ROC-AUC)</h2>
+          <div class="chart-legend" id="logoChartLegend"></div>
+        </div>
+        <div id="logoChartWrap" class="logo-chart-wrap"></div>
+      </section>
 
       <section class="panel">
         <div class="subtabs" id="benchmarkTabs" role="tablist"></div>
@@ -278,7 +369,7 @@
     <div class="page-wrap">
       <div class="section-intro">
         <h2>Publication Figures</h2>
-        <p>All figures are generated directly from our empirical evaluation suite across 120,000 face images. Click any figure to open full-resolution inspection.</p>
+        <p>All figures are generated directly from our empirical evaluation suite across 120,000 face images. Click any figure for full-resolution inspection.</p>
       </div>
       <div class="figures-grid" id="figuresGrid"></div>
     </div>
@@ -288,54 +379,54 @@
   <main class="view" id="view-methodology">
     <div class="page-wrap method-grid">
       <section class="panel">
-        <div class="panel-header"><h2>Architecture &amp; Pipeline</h2></div>
+        <div class="panel-header"><h2>Architecture &amp; Protocol</h2></div>
         <div class="prose">
           <h3>Zero-Leakage Protocol (120,000 Images)</h3>
           <p><code>OpenRL/DeepFakeFace</code> (30k each: <code>wiki</code> real, <code>inpainting</code>, <code>insight</code>, <code>text2img</code>) is split 70/15/15 strictly by <code>source_id</code> with verified zero overlap. Faces are aligned via OpenCV YuNet (1.3&times; square margin, 1.15%–1.52% fallback per class) and saved as lossless 224&times;224 PNGs.</p>
 
           <h3>Three Isolated Normalizations</h3>
           <ul>
-            <li><strong>Spatial CNNs (E1/E2/E5):</strong> ImageNet RGB normalization into <code>timm</code> EfficientNet-B0 / ResNet-50.</li>
-            <li><strong>Frequency Stream (E2/E9):</strong> Un-normalized <code>[0, 1]</code> luminance (E2) or 3-channel ITU-R BT.601 YCbCr (E9) into orthonormal 2D DCT-II &rarr; <code>log(|X| + 1e-6)</code> &rarr; per-sample z-score &rarr; 4-block strided CNN + <code>4&times;4</code> position-preserving pool.</li>
-            <li><strong>Semantic Stream (E1/E3/E9):</strong> Frozen <code>open_clip</code> ViT-L/14 with native preprocessing and L2-normalized 768-d embeddings.</li>
+            <li><strong>Spatial CNNs:</strong> ImageNet RGB normalization into <code>timm</code> EfficientNet-B0 / ResNet-50.</li>
+            <li><strong>Frequency Stream:</strong> Un-normalized <code>[0, 1]</code> luminance or 3-channel ITU-R BT.601 YCbCr into orthonormal 2D DCT-II &rarr; <code>log(|X| + 1e-6)</code> &rarr; per-sample z-score &rarr; 4-block strided CNN + <code>4&times;4</code> position-preserving pool.</li>
+            <li><strong>Semantic Stream:</strong> Frozen <code>open_clip</code> ViT-L/14 with native preprocessing and L2-normalized 768-d embeddings.</li>
           </ul>
 
-          <h3>E9: Spectrum-Gated CLIP + YCbCr DCT (~1.2M Trainable Params)</h3>
+          <h3>Spectrum-Gated Hybrid (~1.2M Trainable Params)</h3>
           <p>Projects frozen CLIP embeddings (768&rarr;256) and fuses them with the 3-channel YCbCr DCT encoder (256-d) via a radial band-energy gate <code>&alpha;(x) &isin; (0, 1)</code>: <code>f = (1 - &alpha;) f_clip + &alpha; f_dct</code>, trained with auxiliary heads (<code>&lambda; = 0.2</code>) and a single <code>pos_weight</code> imbalance control.</p>
         </div>
       </section>
 
       <section class="panel">
-        <div class="panel-header"><h2>Honest E9 Hypothesis Scorecard</h2></div>
+        <div class="panel-header"><h2>Honest Hypothesis Scorecard</h2></div>
         <div class="scorecard">
           <div class="sc-row">
             <span class="sc-pill pill-ok">Supported</span>
-            <div><strong>Unseen-Generator LOGO (E3):</strong> <code>E9-b</code> ranks #1 on all 3/3 folds (<code>0.9986</code> inpainting, <code>0.9791</code> insight, <code>0.9863</code> text2img; <code>p = 0.001</code> vs EffNet-B0, Dual-Branch, &amp; CLIP).</div>
+            <div><strong>Unseen-Generator LOGO:</strong> Hybrid Clean (<code>E9-b</code>) ranks #1 on all 3/3 folds (<code>0.9986</code> inpainting, <code>0.9791</code> insight, <code>0.9863</code> text2img; <code>p = 0.001</code> vs EffNet-B0, Dual-Branch, &amp; CLIP).</div>
           </div>
           <div class="sc-row">
             <span class="sc-pill pill-ok">Supported</span>
-            <div><strong>YCbCr Chroma + Gate vs Grayscale Static:</strong> <code>E9-b</code> beats <code>E9-a</code> on clean DFF (<code>+0.00032</code>, <code>p = 0.032</code>) and Kaggle 140k (<code>+0.0328</code>, <code>p = 0.001</code>), backed by E8 YCbCr spectral evidence.</div>
+            <div><strong>YCbCr Chroma + Gate vs Grayscale Static:</strong> <code>E9-b</code> beats <code>E9-a</code> on clean DFF (<code>+0.00032</code>, <code>p = 0.032</code>) and Kaggle 140k (<code>+0.0328</code>, <code>p = 0.001</code>), backed by YCbCr spectral evidence.</div>
           </div>
           <div class="sc-row">
             <span class="sc-pill pill-mid">Partial</span>
-            <div><strong>Distortion Robustness (E4):</strong> <code>E9-full</code> holds &ge;0.970 AUC across all 13/13 distortions (crushing clean E2/CLIP), but equally augmented <code>E5 Dual-Branch</code> edges it out on 12/13 distortions (<code>E9-full</code> wins <code>resize_0.25</code>).</div>
+            <div><strong>Distortion Robustness:</strong> Hybrid Robust (<code>E9-full</code>) holds &ge;0.970 AUC across all 13/13 distortions (crushing clean CNNs/CLIP), though equally augmented Dual-Branch Robust edges it out on 12/13 distortions.</div>
           </div>
           <div class="sc-row">
             <span class="sc-pill pill-no">Not Supported</span>
-            <div><strong>Dynamic Adaptive Gate Shift:</strong> &alpha;(x) does not collapse, but behaves as a stable learned mixing weight (<code>0.235–0.257</code> in <code>E9-full</code>) rather than dropping toward 0 as distortion severity increases.</div>
+            <div><strong>Dynamic Adaptive Gate Shift:</strong> &alpha;(x) stays non-collapsed but acts as a stable learned mixing weight (<code>0.235–0.257</code> in <code>E9-full</code>) rather than shifting toward 0 under distortion.</div>
           </div>
           <div class="sc-row">
             <span class="sc-pill pill-no">Not Supported</span>
-            <div><strong>Debiasing Lowers Real-vs-Real FPR:</strong> <code>E9-full</code> raises OpenFake AUC (<code>0.487 &rarr; 0.547</code>, <code>p = 0.001</code>) but has higher Real-vs-Real FPR than <code>E9-b</code> on Kaggle FFHQ (<code>11.49%</code> vs <code>1.71%</code>) and OpenFake (<code>42.7%</code> vs <code>37.4%</code>).</div>
+            <div><strong>Debiasing Lowers Real-vs-Real FPR:</strong> Debiasing raises OpenFake AUC (<code>0.487 &rarr; 0.547</code>, <code>p = 0.001</code>) but increases Real-vs-Real FPR relative to Hybrid Clean on Kaggle FFHQ (<code>11.49%</code> vs <code>1.71%</code>).</div>
           </div>
         </div>
 
         <div class="panel-header" style="margin-top: 20px;"><h2>Key Limitations &amp; Caveats</h2></div>
         <ul class="caveat-list">
-          <li><strong>Open-world modern generators:</strong> All DFF-trained models stay near chance on OpenFake (best AUC <code>0.579</code>, CLIP) and should not be deployed on 2024–2026 commercial generators without retraining.</li>
-          <li><strong>OpenFake face-filter bias:</strong> Face filtering discarded <code>94.88%</code> of OpenFake reals vs <code>32.43%</code> of fakes.</li>
-          <li><strong>E0 shortcut &amp; compression history:</strong> Lossless PNG does not erase pre-existing JPEG traces in <code>wiki</code> reals or resize-ratio traces from 512&times;512 fakes.</li>
-          <li><strong>Single-seed protocol note:</strong> E1 ResNet-50, CLIP, E5, E7, <code>e9_a</code>, and E3 LOGO runs are single-seed (<em>indicative</em>) with 1,000-sample bootstrap 95% CIs.</li>
+          <li><strong>Open-world modern generators:</strong> All DFF-trained models stay near chance on OpenFake (best AUC <code>0.579</code>, CLIP) and require modern synthetic training data for 2024–2026 commercial generators.</li>
+          <li><strong>OpenFake selection bias:</strong> Face filtering discarded <code>94.88%</code> of OpenFake reals vs <code>32.43%</code> of fakes.</li>
+          <li><strong>Metadata &amp; compression history:</strong> Lossless PNG does not erase pre-existing JPEG traces in <code>wiki</code> reals or resize-ratio traces from 512&times;512 fakes.</li>
+          <li><strong>Single-seed exploratory runs:</strong> ResNet-50, CLIP, distortion-augmented CNNs, ablations, and LOGO runs use seed <code>42</code> with 1,000-sample bootstrap 95% CIs.</li>
         </ul>
       </section>
     </div>
