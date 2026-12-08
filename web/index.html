@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Deepfake Forensic Inspector</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-title">Deepfake Forensic Inspector</span>
+      <span class="brand-sep">/</span>
+      <span class="brand-sub">Track A</span>
+    </div>
+
+    <div class="topbar-right">
+      <label class="select-wrap" for="modelSelect">
+        <span class="select-label">Model</span>
+        <select id="modelSelect" aria-label="Select model checkpoint"></select>
+      </label>
+      <div class="status-pill" id="statusPill">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">Ready</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="workbench">
+    <!-- Left Column: Input & File Inspection -->
+    <section class="panel input-panel">
+      <div class="panel-header">
+        <h2>Input Image</h2>
+        <button type="button" class="text-btn" id="clearBtn" hidden>Clear</button>
+      </div>
+
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload or drop a face image">
+        <input type="file" id="fileInput" accept="image/*" hidden />
+        <div class="dropzone-empty" id="dropzoneEmpty">
+          <svg class="upload-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          <p class="drop-title">Drop a face image here, click to browse, or paste (Ctrl+V)</p>
+          <p class="drop-hint">PNG, JPEG, or WebP &middot; Processed locally on your machine</p>
+        </div>
+        <img id="previewImg" class="preview-img" alt="Uploaded input preview" hidden />
+      </div>
+
+      <div class="meta-strip" id="inputMeta" hidden>
+        <div class="meta-item">
+          <span class="meta-key">File</span>
+          <span class="meta-val mono truncate" id="metaName">—</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-key">Resolution</span>
+          <span class="meta-val mono" id="metaDims">—</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-key">Size</span>
+          <span class="meta-val mono" id="metaSize">—</span>
+        </div>
+      </div>
+
+      <div class="action-row">
+        <button type="button" class="primary-btn" id="analyzeBtn" disabled>
+          Run Analysis
+        </button>
+      </div>
+
+      <details class="model-card" id="modelCard">
+        <summary>Model Benchmark Context &amp; Limitations</summary>
+        <div class="model-card-body" id="modelCardBody">
+          Loading model metadata...
+        </div>
+      </details>
+    </section>
+
+    <!-- Right Column: Forensic Output -->
+    <section class="panel output-panel">
+      <div class="panel-header">
+        <h2>Forensic Readout</h2>
+        <span class="latency-tag mono" id="latencyTag" hidden>—</span>
+      </div>
+
+      <div class="empty-output" id="outputEmpty">
+        <p class="empty-title">No analysis run yet</p>
+        <p class="empty-sub">Upload a face image on the left and click <strong>Run Analysis</strong> to inspect the calibrated probability, face crop, and 2D frequency spectrum.</p>
+      </div>
+
+      <div class="error-banner" id="errorBanner" hidden></div>
+
+      <div class="results-body" id="resultsBody" hidden>
+        <!-- Verdict Block -->
+        <div class="verdict-block">
+          <div class="verdict-top">
+            <div>
+              <div class="eyebrow">Classification Verdict</div>
+              <div class="verdict-row">
+                <span class="verdict-badge" id="verdictBadge">—</span>
+                <span class="verdict-desc" id="verdictDesc">—</span>
+              </div>
+            </div>
+            <div class="prob-readout">
+              <div class="eyebrow">P(Synthetic)</div>
+              <div class="prob-value mono" id="probFakeVal">0.00%</div>
+            </div>
+          </div>
+
+          <!-- Calibrated Threshold Bar -->
+          <div class="threshold-section">
+            <div class="bar-labels">
+              <span>0.00 (Real)</span>
+              <span class="mono" id="tauLabel">Calibrated threshold &tau; = —</span>
+              <span>1.00 (Fake)</span>
+            </div>
+            <div class="threshold-track">
+              <div class="threshold-fill" id="thresholdFill"></div>
+              <div class="threshold-tick" id="thresholdTick" title="Calibrated validation threshold (tau_val)"></div>
+              <div class="threshold-marker" id="thresholdMarker"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Telemetry Grid -->
+        <div class="telemetry-grid">
+          <div class="tel-cell">
+            <span class="tel-key">P(Authentic)</span>
+            <span class="tel-val mono" id="probRealVal">—</span>
+          </div>
+          <div class="tel-cell">
+            <span class="tel-key">Threshold (&tau;<sub>val</sub>)</span>
+            <span class="tel-val mono" id="tauVal">—</span>
+          </div>
+          <div class="tel-cell">
+            <span class="tel-key">Face Alignment</span>
+            <span class="tel-val" id="cropStatusVal">—</span>
+          </div>
+          <div class="tel-cell">
+            <span class="tel-key">Device</span>
+            <span class="tel-val mono" id="deviceVal">—</span>
+          </div>
+        </div>
+
+        <!-- E9 Spectrum Gate Block (only shown for E9 models) -->
+        <div class="gate-block" id="gateBlock" hidden>
+          <div class="gate-header">
+            <span class="eyebrow">Spectrum Gate &alpha;(x) Attribution</span>
+            <span class="mono gate-nums" id="gateNums">—</span>
+          </div>
+          <div class="gate-bar">
+            <div class="gate-seg-dct" id="gateSegDct"></div>
+            <div class="gate-seg-clip" id="gateSegClip"></div>
+          </div>
+          <div class="gate-legend">
+            <span><i class="swatch swatch-dct"></i>YCbCr 2D DCT Branch</span>
+            <span><i class="swatch swatch-clip"></i>Frozen CLIP ViT-L/14 Branch</span>
+          </div>
+        </div>
+
+        <!-- Visual Evidence -->
+        <div class="evidence-section">
+          <div class="eyebrow">Visual &amp; Spectral Evidence (click to inspect)</div>
+          <div class="evidence-grid">
+            <figure class="evidence-card" id="cropFigure">
+              <img id="cropImg" alt="YuNet 224x224 aligned face crop" />
+              <figcaption>
+                <span>Aligned Face Crop</span>
+                <span class="mono">224&times;224 RGB</span>
+              </figcaption>
+            </figure>
+            <figure class="evidence-card" id="dctFigure">
+              <img id="dctImg" alt="2D log-magnitude DCT luminance spectrum" />
+              <figcaption>
+                <span>2D Log-DCT Spectrum</span>
+                <span class="mono">Luminance (Y)</span>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Click-to-zoom Lightbox -->
+  <div class="lightbox" id="lightbox" hidden>
+    <div class="lightbox-inner">
+      <div class="lightbox-bar">
+        <span id="lightboxTitle">—</span>
+        <button type="button" class="text-btn" id="lightboxClose">Close (Esc)</button>
+      </div>
+      <img id="lightboxImg" alt="Zoomed forensic image" />
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

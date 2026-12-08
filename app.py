@@ -1,6 +1,7 @@
-"""Standalone Gradio Single-Image Deepfake Detection Demo (Section 7 / E8).
+"""Forensic Deepfake Image Inspector — FastAPI Workbench & Verified Inference Engine.
 
-Supports our Track A trained checkpoints in `outputs/deepfake_project/checkpoints/`:
+Serves a clean, single-page forensic inspection UI (`web/index.html`) backed by our
+Track A trained checkpoints in `outputs/deepfake_project/checkpoints/`:
   * E9-full (Spectrum-Gated Frozen CLIP ViT-L/14 + YCbCr 2D DCT + Forensic Debiasing)
   * E9-b    (Spectrum-Gated Frozen CLIP ViT-L/14 + YCbCr 2D DCT)
   * E5 Dual-Branch (Distortion-Augmented EfficientNet-B0 + 2D DCT)
@@ -11,13 +12,16 @@ Enforces exact preprocessing parity:
   * Strictly isolated normalizations (ImageNet RGB, un-normalized [0,1] DCT, open_clip preprocess + L2)
   * Calibrated validation threshold `tau_val` loaded directly from each checkpoint
   * `model.eval()` + `torch.no_grad()` on all inference calls
+
+Also preserves `predict_image(pil_img, model_choice)` for automated verification scripts.
 """
 
-from __future__ import annotations
-
+import base64
+import io
 import sys
+import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -30,24 +34,50 @@ if str(REPO_ROOT) not in sys.path:
 from src.data.preprocess import compute_square_crop_box, ensure_yunet_model
 
 CKPT_DIR = REPO_ROOT / "outputs" / "deepfake_project" / "checkpoints"
+WEB_DIR = REPO_ROOT / "web"
+
 MODEL_CHOICES: Dict[str, Dict[str, Any]] = {
     "E9-full (Spectrum-Gated CLIP + YCbCr DCT + Debiasing)": {
         "kind": "e9",
         "variant": "e9_full",
         "ckpt": CKPT_DIR / "E9_e9_full_42.pt",
+        "short_name": "E9-full (CLIP + YCbCr DCT + Debiasing)",
+        "summary": "1.2M trainable params on frozen CLIP ViT-L/14 + 3-channel YCbCr 2D DCT trained with grayscale & distortion augmentation.",
+        "clean_auc": "0.9945 ± 0.0002",
+        "noise_auc": "0.9756",
+        "kaggle_auc": "0.6500",
+        "note": "Best E9 variant under severe JPEG/blur/noise/resize (>=0.970 AUC across all 13 distortions). Open-world modern generators (OpenFake) remain near chance (0.547 AUC) without retraining.",
     },
     "E9-b (Spectrum-Gated CLIP + YCbCr DCT)": {
         "kind": "e9",
         "variant": "e9_b",
         "ckpt": CKPT_DIR / "E9_e9_b_42.pt",
+        "short_name": "E9-b (CLIP + YCbCr DCT + Gate)",
+        "summary": "1.2M trainable params on frozen CLIP ViT-L/14 + 3-channel YCbCr 2D DCT. #1 on clean DFF, all 3 E3 LOGO folds, and Kaggle 140k.",
+        "clean_auc": "0.9980 ± 0.0001",
+        "noise_auc": "0.8907",
+        "kaggle_auc": "0.7880",
+        "note": "Strongest in-domain (EER 2.12%), unseen LOGO (0.979–0.999), and Kaggle 140k transfer (1.71% real-vs-real FPR). Sensitive to unseen heavy JPEG/noise compared to E9-full.",
     },
     "E5 Dual-Branch (Distortion-Augmented CNN + DCT)": {
         "kind": "cnn",
         "ckpt": CKPT_DIR / "E5_dual_branch_distaug_42.pt",
+        "short_name": "E5 Dual-Branch (Distortion-Aug CNN)",
+        "summary": "EfficientNet-B0 + position-preserving grayscale 2D DCT trained with on-the-fly distortions. Fast local CPU inference (no CLIP download).",
+        "clean_auc": "0.9950",
+        "noise_auc": "0.9879",
+        "kaggle_auc": "—",
+        "note": "Best pure-CNN robustness under JPEG, blur, noise, and resize; runs fully offline without CLIP weights.",
     },
     "E2 Dual-Branch (Clean CNN + DCT)": {
         "kind": "cnn",
         "ckpt": CKPT_DIR / "E2_dual_branch_42.pt",
+        "short_name": "E2 Dual-Branch (Clean CNN + DCT)",
+        "summary": "Baseline EfficientNet-B0 + grayscale 2D DCT trained on clean DFF images. Fast local CPU inference (no CLIP download).",
+        "clean_auc": "0.9969 ± 0.0001",
+        "noise_auc": "0.5049",
+        "kaggle_auc": "0.3942",
+        "note": "High clean in-domain accuracy (EER 2.54%), but degrades sharply under severe Gaussian noise and out-of-domain GAN/modern generators.",
     },
 }
 
@@ -83,10 +113,9 @@ def crop_face_224(pil_img: Image.Image) -> Tuple[np.ndarray, str]:
         det.setInputSize((w, h))
         _, faces = det.detect(bgr)
         if faces is not None and len(faces) > 0:
-            # Pick highest-confidence face
             best = faces[int(np.argmax(faces[:, -1]))]
             bbox = (float(best[0]), float(best[1]), float(best[2]), float(best[3]))
-            status = f"YuNet face detected (conf={best[-1]:.2f})"
+            status = f"YuNet face crop (conf {best[-1]:.2f})"
 
     x1, y1, x2, y2 = compute_square_crop_box(w, h, bbox, margin=1.3)
     crop = rgb[y1:y2, x1:x2]
@@ -110,6 +139,13 @@ def compute_log_dct_preview(rgb_224: np.ndarray) -> Image.Image:
     return Image.fromarray(cv2.cvtColor(colored_bgr, cv2.COLOR_BGR2RGB))
 
 
+def _pil_to_data_uri(img: Image.Image) -> str:
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{b64}"
+
+
 def _load_clip_encoder(dev: Any) -> Tuple[Any, Any]:
     if "encoder" not in _CLIP_CACHE:
         import open_clip
@@ -130,6 +166,8 @@ def _load_model_bundle(choice: str) -> Dict[str, Any]:
     if choice in _MODEL_CACHE:
         return _MODEL_CACHE[choice]
 
+    if choice not in MODEL_CHOICES:
+        raise ValueError(f"Unknown model choice: {choice}")
     spec = MODEL_CHOICES[choice]
     ckpt_path = Path(spec["ckpt"])
     if not ckpt_path.is_file():
@@ -171,16 +209,12 @@ def _load_model_bundle(choice: str) -> Dict[str, Any]:
     return bundle
 
 
-def predict_image(
-    pil_img: Optional[Image.Image], model_choice: str
-) -> Tuple[Dict[str, float], str, Optional[Image.Image], Optional[Image.Image]]:
-    """Run calibrated end-to-end Real/Fake inference on a single uploaded image."""
-    if pil_img is None:
-        return {}, "Please upload a face image.", None, None
-
+def analyze_pil_image(pil_img: Image.Image, model_choice: str) -> Dict[str, Any]:
+    """Structured inference returning probabilities, calibrated verdict, gate alpha, and evidence PNGs."""
     import torch
     from src.data.datasets import rgb_uint8_to_dct_gray_tensor, rgb_uint8_to_imagenet_tensor
 
+    t0 = time.perf_counter()
     crop_224, crop_status = crop_face_224(pil_img)
     dct_vis = compute_log_dct_preview(crop_224)
     bundle = _load_model_bundle(model_choice)
@@ -209,58 +243,126 @@ def predict_image(
                 out = bundle["model"](gray_t)
             logit = float(out["main"].squeeze().item())
 
+    elapsed_ms = int(round((time.perf_counter() - t0) * 1000.0))
     prob_fake = float(1.0 / (1.0 + np.exp(-np.clip(logit, -60.0, 60.0))))
-    verdict = "FAKE (AI-Generated)" if prob_fake >= tau_val else "REAL (Authentic Photo)"
+    is_fake = prob_fake >= tau_val
 
+    return {
+        "is_fake": is_fake,
+        "verdict": "FAKE (AI-Generated)" if is_fake else "REAL (Authentic Photo)",
+        "prob_fake": prob_fake,
+        "prob_real": 1.0 - prob_fake,
+        "tau_val": tau_val,
+        "alpha": alpha_val,
+        "crop_status": crop_status,
+        "device": dev.type,
+        "elapsed_ms": elapsed_ms,
+        "model_choice": model_choice,
+        "crop_img": Image.fromarray(crop_224),
+        "dct_img": dct_vis,
+    }
+
+
+def predict_image(
+    pil_img: Optional[Image.Image], model_choice: str
+) -> Tuple[Dict[str, float], str, Optional[Image.Image], Optional[Image.Image]]:
+    """Backward-compatible helper used by automated E8 verification scripts."""
+    if pil_img is None:
+        return {}, "Please upload a face image.", None, None
+
+    res = analyze_pil_image(pil_img, model_choice)
     details = [
-        f"### Verdict: **{verdict}**",
-        f"- **P(Fake):** `{prob_fake:.4f}` | **Calibrated Threshold (`tau_val`):** `{tau_val:.4f}`",
+        f"### Verdict: **{res['verdict']}**",
+        f"- **P(Fake):** `{res['prob_fake']:.4f}` | **Calibrated Threshold (`tau_val`):** `{res['tau_val']:.4f}`",
         f"- **Model:** `{model_choice}`",
-        f"- **Preprocessing:** {crop_status} → `224×224` RGB",
+        f"- **Preprocessing:** {res['crop_status']} -> `224x224` RGB",
     ]
-    if alpha_val is not None:
+    if res["alpha"] is not None:
+        a = res["alpha"]
         details.append(
-            f"- **Learned Spectrum Gate `alpha(x)`:** `{alpha_val:.3f}` "
-            f"(`{alpha_val*100:.1f}%` YCbCr DCT / `{(1.0-alpha_val)*100:.1f}%` Frozen CLIP)"
+            f"- **Learned Spectrum Gate `alpha(x)`:** `{a:.3f}` "
+            f"(`{a*100:.1f}%` YCbCr DCT / `{(1.0-a)*100:.1f}%` Frozen CLIP)"
         )
+    scores = {"FAKE (AI-Generated)": res["prob_fake"], "REAL (Authentic Photo)": res["prob_real"]}
+    return scores, "\n".join(details), res["crop_img"], res["dct_img"]
 
-    scores = {"FAKE (AI-Generated)": prob_fake, "REAL (Authentic Photo)": 1.0 - prob_fake}
-    return scores, "\n".join(details), Image.fromarray(crop_224), dct_vis
 
+def create_fastapi_app() -> Any:
+    from fastapi import FastAPI, HTTPException, Request
+    from fastapi.responses import FileResponse, JSONResponse
+    from fastapi.staticfiles import StaticFiles
 
-def build_demo() -> Any:
-    import gradio as gr
+    api = FastAPI(title="Deepfake Forensic Inspector")
+    api.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 
-    with gr.Blocks(title="Deepfake Image Detection — Spectrum-Gated CLIP + YCbCr DCT") as demo:
-        gr.Markdown(
-            "# Deepfake Image Detection Demo\n"
-            "Upload any face image to inspect calibrated **Real vs. Fake** predictions, "
-            "the 2D log-magnitude DCT spectrum, and the learned **Spectrum Reliability Gate `alpha(x)`**."
-        )
-        with gr.Row():
-            with gr.Column(scale=1):
-                img_in = gr.Image(type="pil", label="Upload Face Image")
-                model_dd = gr.Dropdown(
-                    choices=list(MODEL_CHOICES.keys()),
-                    value=list(MODEL_CHOICES.keys())[0],
-                    label="Trained Model Checkpoint",
+    @api.get("/")
+    async def index() -> FileResponse:
+        return FileResponse(WEB_DIR / "index.html")
+
+    @api.get("/api/models")
+    async def list_models() -> JSONResponse:
+        items: List[Dict[str, Any]] = []
+        for key, spec in MODEL_CHOICES.items():
+            if Path(spec["ckpt"]).is_file():
+                items.append(
+                    {
+                        "key": key,
+                        "short_name": spec["short_name"],
+                        "kind": spec["kind"],
+                        "summary": spec["summary"],
+                        "clean_auc": spec["clean_auc"],
+                        "noise_auc": spec["noise_auc"],
+                        "kaggle_auc": spec["kaggle_auc"],
+                        "note": spec["note"],
+                    }
                 )
-                run_btn = gr.Button("Analyze Image", variant="primary")
-            with gr.Column(scale=1):
-                label_out = gr.Label(num_top_classes=2, label="Calibrated Probabilities")
-                info_out = gr.Markdown()
-                with gr.Row():
-                    crop_out = gr.Image(type="pil", label="YuNet 224x224 Face Crop")
-                    dct_out = gr.Image(type="pil", label="2D Log-Magnitude DCT Spectrum (Y)")
+        return JSONResponse({"models": items})
 
-        run_btn.click(
-            fn=predict_image,
-            inputs=[img_in, model_dd],
-            outputs=[label_out, info_out, crop_out, dct_out],
+    @api.post("/api/analyze")
+    async def analyze(request: Request) -> JSONResponse:
+        form = await request.form()
+        file = form.get("file")
+        model_choice = str(form.get("model_choice", ""))
+        if model_choice not in MODEL_CHOICES:
+            raise HTTPException(status_code=400, detail=f"Unknown model: {model_choice}")
+        if file is None or not hasattr(file, "read"):
+            raise HTTPException(status_code=400, detail="Missing image file.")
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        try:
+            pil_img = Image.open(io.BytesIO(raw)).convert("RGB")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not decode image: {exc}")
+
+        try:
+            res = analyze_pil_image(pil_img, model_choice)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+        return JSONResponse(
+            {
+                "is_fake": res["is_fake"],
+                "verdict": res["verdict"],
+                "prob_fake": res["prob_fake"],
+                "prob_real": res["prob_real"],
+                "tau_val": res["tau_val"],
+                "alpha": res["alpha"],
+                "crop_status": res["crop_status"],
+                "device": res["device"],
+                "elapsed_ms": res["elapsed_ms"],
+                "model_choice": res["model_choice"],
+                "crop_png_b64": _pil_to_data_uri(res["crop_img"]),
+                "dct_png_b64": _pil_to_data_uri(res["dct_img"]),
+            }
         )
-    return demo
+
+    return api
 
 
 if __name__ == "__main__":
-    demo = build_demo()
-    demo.launch(server_name="127.0.0.1", server_port=7860, share=False)
+    import uvicorn
+
+    fastapi_app = create_fastapi_app()
+    print("Deepfake Forensic Inspector running at http://127.0.0.1:7860", flush=True)
+    uvicorn.run(fastapi_app, host="127.0.0.1", port=7860, log_level="warning")
