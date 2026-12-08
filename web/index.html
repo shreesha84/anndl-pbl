@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Deepfake Forensic Inspector</title>
+  <title>Deepfake Forensic Inspector — Track A</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -11,15 +11,17 @@
     <div class="topbar-left">
       <span class="brand-mark" aria-hidden="true"></span>
       <span class="brand-title">Deepfake Forensic Inspector</span>
-      <span class="brand-sep">/</span>
-      <span class="brand-sub">Track A</span>
+      <span class="brand-tag mono">Track A</span>
     </div>
 
+    <nav class="nav-tabs" role="tablist" aria-label="Workspace sections">
+      <button type="button" class="nav-tab active" data-tab="inspect" role="tab" aria-selected="true">Inspect</button>
+      <button type="button" class="nav-tab" data-tab="benchmarks" role="tab" aria-selected="false">Benchmarks</button>
+      <button type="button" class="nav-tab" data-tab="figures" role="tab" aria-selected="false">Figures</button>
+      <button type="button" class="nav-tab" data-tab="methodology" role="tab" aria-selected="false">Methodology</button>
+    </nav>
+
     <div class="topbar-right">
-      <label class="select-wrap" for="modelSelect">
-        <span class="select-label">Model</span>
-        <select id="modelSelect" aria-label="Select model checkpoint"></select>
-      </label>
       <div class="status-pill" id="statusPill">
         <span class="status-dot" id="statusDot"></span>
         <span id="statusText">Ready</span>
@@ -27,171 +29,328 @@
     </div>
   </header>
 
-  <main class="workbench">
-    <!-- Left Column: Input & File Inspection -->
-    <section class="panel input-panel">
-      <div class="panel-header">
-        <h2>Input Image</h2>
-        <button type="button" class="text-btn" id="clearBtn" hidden>Clear</button>
-      </div>
-
-      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload or drop a face image">
-        <input type="file" id="fileInput" accept="image/*" hidden />
-        <div class="dropzone-empty" id="dropzoneEmpty">
-          <svg class="upload-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-            <polyline points="17 8 12 3 7 8"/>
-            <line x1="12" y1="3" x2="12" y2="15"/>
-          </svg>
-          <p class="drop-title">Drop a face image here, click to browse, or paste (Ctrl+V)</p>
-          <p class="drop-hint">PNG, JPEG, or WebP &middot; Processed locally on your machine</p>
+  <!-- TAB 1: INSPECT -->
+  <main class="view active" id="view-inspect">
+    <div class="workbench">
+      <!-- Left Column: Upload & Controls -->
+      <section class="panel input-panel">
+        <div class="panel-header">
+          <h2>Input Sample</h2>
+          <button type="button" class="text-btn" id="clearBtn" hidden>Clear</button>
         </div>
-        <img id="previewImg" class="preview-img" alt="Uploaded input preview" hidden />
-      </div>
 
-      <div class="meta-strip" id="inputMeta" hidden>
-        <div class="meta-item">
-          <span class="meta-key">File</span>
-          <span class="meta-val mono truncate" id="metaName">—</span>
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload or drop a face image">
+          <input type="file" id="fileInput" accept="image/*" hidden />
+          <div class="dropzone-empty" id="dropzoneEmpty">
+            <svg class="upload-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <p class="drop-title">Drop a face image, click to browse, or paste (Ctrl+V)</p>
+            <p class="drop-hint">PNG, JPEG, or WebP &middot; Inference runs locally on your machine</p>
+          </div>
+          <img id="previewImg" class="preview-img" alt="Uploaded input preview" hidden />
         </div>
-        <div class="meta-item">
-          <span class="meta-key">Resolution</span>
-          <span class="meta-val mono" id="metaDims">—</span>
+
+        <div class="meta-strip" id="inputMeta" hidden>
+          <div class="meta-item">
+            <span class="meta-key">File</span>
+            <span class="meta-val mono truncate" id="metaName">—</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-key">Dimensions</span>
+            <span class="meta-val mono" id="metaDims">—</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-key">Size</span>
+            <span class="meta-val mono" id="metaSize">—</span>
+          </div>
         </div>
-        <div class="meta-item">
-          <span class="meta-key">Size</span>
-          <span class="meta-val mono" id="metaSize">—</span>
+
+        <div class="controls-grid">
+          <label class="field" for="modelSelect">
+            <span class="field-label">Model Checkpoint</span>
+            <select id="modelSelect"></select>
+          </label>
+          <label class="field" for="distortionSelect">
+            <span class="field-label">Live Distortion Stress-Test</span>
+            <select id="distortionSelect"></select>
+          </label>
         </div>
-      </div>
 
-      <div class="action-row">
-        <button type="button" class="primary-btn" id="analyzeBtn" disabled>
-          Run Analysis
-        </button>
-      </div>
-
-      <details class="model-card" id="modelCard">
-        <summary>Model Benchmark Context &amp; Limitations</summary>
-        <div class="model-card-body" id="modelCardBody">
-          Loading model metadata...
+        <div class="action-row">
+          <button type="button" class="primary-btn" id="analyzeBtn" disabled>Run Analysis</button>
+          <button type="button" class="secondary-btn" id="compareBtn" disabled>Compare All Models</button>
         </div>
-      </details>
-    </section>
 
-    <!-- Right Column: Forensic Output -->
-    <section class="panel output-panel">
-      <div class="panel-header">
-        <h2>Forensic Readout</h2>
-        <span class="latency-tag mono" id="latencyTag" hidden>—</span>
-      </div>
+        <details class="model-card" id="modelCard">
+          <summary>Model Benchmark Context &amp; Limitations</summary>
+          <div class="model-card-body" id="modelCardBody">Loading...</div>
+        </details>
+      </section>
 
-      <div class="empty-output" id="outputEmpty">
-        <p class="empty-title">No analysis run yet</p>
-        <p class="empty-sub">Upload a face image on the left and click <strong>Run Analysis</strong> to inspect the calibrated probability, face crop, and 2D frequency spectrum.</p>
-      </div>
+      <!-- Right Column: Forensic Readout -->
+      <section class="panel output-panel">
+        <div class="panel-header">
+          <h2>Forensic Readout</h2>
+          <span class="latency-tag mono" id="latencyTag" hidden>—</span>
+        </div>
 
-      <div class="error-banner" id="errorBanner" hidden></div>
+        <div class="empty-output" id="outputEmpty">
+          <p class="empty-title">Awaiting image sample</p>
+          <p class="empty-sub">Upload a face image on the left, optionally select a distortion stress-test (JPEG, blur, noise, resize), and click <strong>Run Analysis</strong> or <strong>Compare All Models</strong>.</p>
+        </div>
 
-      <div class="results-body" id="resultsBody" hidden>
-        <!-- Verdict Block -->
-        <div class="verdict-block">
-          <div class="verdict-top">
-            <div>
-              <div class="eyebrow">Classification Verdict</div>
-              <div class="verdict-row">
-                <span class="verdict-badge" id="verdictBadge">—</span>
-                <span class="verdict-desc" id="verdictDesc">—</span>
+        <div class="error-banner" id="errorBanner" hidden></div>
+
+        <div class="results-body" id="resultsBody" hidden>
+          <div class="verdict-block">
+            <div class="verdict-top">
+              <div>
+                <div class="eyebrow">Classification Verdict</div>
+                <div class="verdict-row">
+                  <span class="verdict-badge" id="verdictBadge">—</span>
+                  <span class="verdict-desc" id="verdictDesc">—</span>
+                </div>
+              </div>
+              <div class="prob-readout">
+                <div class="eyebrow">P(Synthetic)</div>
+                <div class="prob-value mono" id="probFakeVal">0.00%</div>
               </div>
             </div>
-            <div class="prob-readout">
-              <div class="eyebrow">P(Synthetic)</div>
-              <div class="prob-value mono" id="probFakeVal">0.00%</div>
+
+            <div class="threshold-section">
+              <div class="bar-labels">
+                <span>0.00 (Authentic)</span>
+                <span class="mono" id="tauLabel">Calibrated threshold &tau; = —</span>
+                <span>1.00 (Synthetic)</span>
+              </div>
+              <div class="threshold-track">
+                <div class="threshold-fill" id="thresholdFill"></div>
+                <div class="threshold-tick" id="thresholdTick" title="Calibrated validation threshold (tau_val)"></div>
+                <div class="threshold-marker" id="thresholdMarker"></div>
+              </div>
             </div>
           </div>
 
-          <!-- Calibrated Threshold Bar -->
-          <div class="threshold-section">
-            <div class="bar-labels">
-              <span>0.00 (Real)</span>
-              <span class="mono" id="tauLabel">Calibrated threshold &tau; = —</span>
-              <span>1.00 (Fake)</span>
+          <div class="telemetry-grid">
+            <div class="tel-cell">
+              <span class="tel-key">P(Authentic)</span>
+              <span class="tel-val mono" id="probRealVal">—</span>
             </div>
-            <div class="threshold-track">
-              <div class="threshold-fill" id="thresholdFill"></div>
-              <div class="threshold-tick" id="thresholdTick" title="Calibrated validation threshold (tau_val)"></div>
-              <div class="threshold-marker" id="thresholdMarker"></div>
+            <div class="tel-cell">
+              <span class="tel-key">Threshold (&tau;<sub>val</sub>)</span>
+              <span class="tel-val mono" id="tauVal">—</span>
+            </div>
+            <div class="tel-cell">
+              <span class="tel-key">Face Alignment</span>
+              <span class="tel-val" id="cropStatusVal">—</span>
+            </div>
+            <div class="tel-cell">
+              <span class="tel-key">Test Condition</span>
+              <span class="tel-val" id="conditionVal">—</span>
+            </div>
+          </div>
+
+          <div class="gate-block" id="gateBlock" hidden>
+            <div class="gate-header">
+              <span class="eyebrow">Spectrum Gate &alpha;(x) Attribution</span>
+              <span class="mono gate-nums" id="gateNums">—</span>
+            </div>
+            <div class="gate-bar">
+              <div class="gate-seg-dct" id="gateSegDct"></div>
+              <div class="gate-seg-clip" id="gateSegClip"></div>
+            </div>
+            <div class="gate-legend">
+              <span><i class="swatch swatch-dct"></i>YCbCr 2D DCT Branch</span>
+              <span><i class="swatch swatch-clip"></i>Frozen CLIP ViT-L/14 Branch</span>
+            </div>
+          </div>
+
+          <div class="evidence-section">
+            <div class="eyebrow">Visual &amp; Spectral Evidence (click to inspect)</div>
+            <div class="evidence-grid" id="evidenceGrid">
+              <figure class="evidence-card" id="cropFigure">
+                <img id="cropImg" alt="YuNet 224x224 aligned face crop" />
+                <figcaption>
+                  <span>Aligned Crop</span>
+                  <span class="mono">224&times;224</span>
+                </figcaption>
+              </figure>
+              <figure class="evidence-card" id="gradcamFigure" hidden>
+                <img id="gradcamImg" alt="Live Grad-CAM spatial overlay" />
+                <figcaption>
+                  <span>Live Grad-CAM</span>
+                  <span class="mono">1280&times;7&times;7</span>
+                </figcaption>
+              </figure>
+              <figure class="evidence-card" id="dctFigure">
+                <img id="dctImg" alt="2D log-magnitude DCT luminance spectrum" />
+                <figcaption>
+                  <span>2D Log-DCT</span>
+                  <span class="mono">Y Channel</span>
+                </figcaption>
+              </figure>
             </div>
           </div>
         </div>
 
-        <!-- Telemetry Grid -->
-        <div class="telemetry-grid">
-          <div class="tel-cell">
-            <span class="tel-key">P(Authentic)</span>
-            <span class="tel-val mono" id="probRealVal">—</span>
+        <!-- Multi-Model Comparison Table -->
+        <div class="compare-block" id="compareBlock" hidden>
+          <div class="compare-header">
+            <span class="eyebrow">Cross-Model Comparison</span>
+            <span class="mono compare-cond" id="compareCond">—</span>
           </div>
-          <div class="tel-cell">
-            <span class="tel-key">Threshold (&tau;<sub>val</sub>)</span>
-            <span class="tel-val mono" id="tauVal">—</span>
-          </div>
-          <div class="tel-cell">
-            <span class="tel-key">Face Alignment</span>
-            <span class="tel-val" id="cropStatusVal">—</span>
-          </div>
-          <div class="tel-cell">
-            <span class="tel-key">Device</span>
-            <span class="tel-val mono" id="deviceVal">—</span>
+          <div class="table-scroll">
+            <table class="data-table compact">
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th>Verdict</th>
+                  <th class="num">P(Synthetic)</th>
+                  <th class="num">&tau;<sub>val</sub></th>
+                  <th class="num">Gate &alpha;</th>
+                  <th class="num">Time</th>
+                </tr>
+              </thead>
+              <tbody id="compareTbody"></tbody>
+            </table>
           </div>
         </div>
+      </section>
+    </div>
 
-        <!-- E9 Spectrum Gate Block (only shown for E9 models) -->
-        <div class="gate-block" id="gateBlock" hidden>
-          <div class="gate-header">
-            <span class="eyebrow">Spectrum Gate &alpha;(x) Attribution</span>
-            <span class="mono gate-nums" id="gateNums">—</span>
-          </div>
-          <div class="gate-bar">
-            <div class="gate-seg-dct" id="gateSegDct"></div>
-            <div class="gate-seg-clip" id="gateSegClip"></div>
-          </div>
-          <div class="gate-legend">
-            <span><i class="swatch swatch-dct"></i>YCbCr 2D DCT Branch</span>
-            <span><i class="swatch swatch-clip"></i>Frozen CLIP ViT-L/14 Branch</span>
-          </div>
-        </div>
-
-        <!-- Visual Evidence -->
-        <div class="evidence-section">
-          <div class="eyebrow">Visual &amp; Spectral Evidence (click to inspect)</div>
-          <div class="evidence-grid">
-            <figure class="evidence-card" id="cropFigure">
-              <img id="cropImg" alt="YuNet 224x224 aligned face crop" />
-              <figcaption>
-                <span>Aligned Face Crop</span>
-                <span class="mono">224&times;224 RGB</span>
-              </figcaption>
-            </figure>
-            <figure class="evidence-card" id="dctFigure">
-              <img id="dctImg" alt="2D log-magnitude DCT luminance spectrum" />
-              <figcaption>
-                <span>2D Log-DCT Spectrum</span>
-                <span class="mono">Luminance (Y)</span>
-              </figcaption>
-            </figure>
-          </div>
-        </div>
+    <!-- Session History Strip -->
+    <section class="panel history-panel" id="historyPanel" hidden>
+      <div class="panel-header">
+        <h2>Session History</h2>
+        <button type="button" class="text-btn" id="clearHistoryBtn">Clear History</button>
       </div>
+      <div class="history-strip" id="historyStrip"></div>
     </section>
   </main>
 
-  <!-- Click-to-zoom Lightbox -->
+  <!-- TAB 2: BENCHMARKS -->
+  <main class="view" id="view-benchmarks">
+    <div class="page-wrap">
+      <div class="kpi-row">
+        <div class="kpi-card">
+          <span class="kpi-label">Best In-Domain (3 Seeds)</span>
+          <span class="kpi-val mono">0.9980</span>
+          <span class="kpi-sub">E9-b ROC-AUC &middot; EER 2.12%</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">E3 Unseen-Generator LOGO</span>
+          <span class="kpi-val mono">3 / 3 #1</span>
+          <span class="kpi-sub">E9-b beats all baselines (p = 0.001)</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">E4 13-Distortion Floor</span>
+          <span class="kpi-val mono">&ge; 0.9700</span>
+          <span class="kpi-sub">E9-full across JPEG, blur, noise, resize</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Zero-Shot Kaggle 140k</span>
+          <span class="kpi-val mono">0.7880</span>
+          <span class="kpi-sub">E9-b (+31% vs CNNs) &middot; 1.71% FPR</span>
+        </div>
+      </div>
+
+      <section class="panel">
+        <div class="subtabs" id="benchmarkTabs" role="tablist"></div>
+        <div class="bench-meta">
+          <h2 id="benchTitle" class="bench-title">—</h2>
+          <p id="benchSub" class="bench-sub">—</p>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table" id="benchTable">
+            <thead id="benchThead"></thead>
+            <tbody id="benchTbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- TAB 3: FIGURES -->
+  <main class="view" id="view-figures">
+    <div class="page-wrap">
+      <div class="section-intro">
+        <h2>Verified Publication Figures</h2>
+        <p>All figures are generated directly from Track A evaluation runs (E0–E9). Click any figure to open full-resolution inspection.</p>
+      </div>
+      <div class="figures-grid" id="figuresGrid"></div>
+    </div>
+  </main>
+
+  <!-- TAB 4: METHODOLOGY -->
+  <main class="view" id="view-methodology">
+    <div class="page-wrap method-grid">
+      <section class="panel">
+        <div class="panel-header"><h2>Architecture &amp; Pipeline</h2></div>
+        <div class="prose">
+          <h3>Zero-Leakage Protocol (120,000 Images)</h3>
+          <p><code>OpenRL/DeepFakeFace</code> (30k each: <code>wiki</code> real, <code>inpainting</code>, <code>insight</code>, <code>text2img</code>) is split 70/15/15 strictly by <code>source_id</code> with verified zero overlap. Faces are aligned via OpenCV YuNet (1.3&times; square margin, 1.15%–1.52% fallback per class) and saved as lossless 224&times;224 PNGs.</p>
+
+          <h3>Three Isolated Normalizations</h3>
+          <ul>
+            <li><strong>Spatial CNNs (E1/E2/E5):</strong> ImageNet RGB normalization into <code>timm</code> EfficientNet-B0 / ResNet-50.</li>
+            <li><strong>Frequency Stream (E2/E9):</strong> Un-normalized <code>[0, 1]</code> luminance (E2) or 3-channel ITU-R BT.601 YCbCr (E9) into orthonormal 2D DCT-II &rarr; <code>log(|X| + 1e-6)</code> &rarr; per-sample z-score &rarr; 4-block strided CNN + <code>4&times;4</code> position-preserving pool.</li>
+            <li><strong>Semantic Stream (E1/E3/E9):</strong> Frozen <code>open_clip</code> ViT-L/14 with native preprocessing and L2-normalized 768-d embeddings.</li>
+          </ul>
+
+          <h3>E9: Spectrum-Gated CLIP + YCbCr DCT (~1.2M Trainable Params)</h3>
+          <p>Projects frozen CLIP embeddings (768&rarr;256) and fuses them with the 3-channel YCbCr DCT encoder (256-d) via a radial band-energy gate <code>&alpha;(x) &isin; (0, 1)</code>: <code>f = (1 - &alpha;) f_clip + &alpha; f_dct</code>, trained with auxiliary heads (<code>&lambda; = 0.2</code>) and a single <code>pos_weight</code> imbalance control.</p>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header"><h2>Honest E9 Hypothesis Scorecard</h2></div>
+        <div class="scorecard">
+          <div class="sc-row">
+            <span class="sc-pill pill-ok">Supported</span>
+            <div><strong>Unseen-Generator LOGO (E3):</strong> <code>E9-b</code> ranks #1 on all 3/3 folds (<code>0.9986</code> inpainting, <code>0.9791</code> insight, <code>0.9863</code> text2img; <code>p = 0.001</code> vs EffNet-B0, Dual-Branch, &amp; CLIP).</div>
+          </div>
+          <div class="sc-row">
+            <span class="sc-pill pill-ok">Supported</span>
+            <div><strong>YCbCr Chroma + Gate vs Grayscale Static:</strong> <code>E9-b</code> beats <code>E9-a</code> on clean DFF (<code>+0.00032</code>, <code>p = 0.032</code>) and Kaggle 140k (<code>+0.0328</code>, <code>p = 0.001</code>), backed by E8 YCbCr spectral evidence.</div>
+          </div>
+          <div class="sc-row">
+            <span class="sc-pill pill-mid">Partial</span>
+            <div><strong>Distortion Robustness (E4):</strong> <code>E9-full</code> holds &ge;0.970 AUC across all 13/13 distortions (crushing clean E2/CLIP), but equally augmented <code>E5 Dual-Branch</code> edges it out on 12/13 distortions (<code>E9-full</code> wins <code>resize_0.25</code>).</div>
+          </div>
+          <div class="sc-row">
+            <span class="sc-pill pill-no">Not Supported</span>
+            <div><strong>Dynamic Adaptive Gate Shift:</strong> &alpha;(x) does not collapse, but behaves as a stable learned mixing weight (<code>0.235–0.257</code> in <code>E9-full</code>) rather than dropping toward 0 as distortion severity increases.</div>
+          </div>
+          <div class="sc-row">
+            <span class="sc-pill pill-no">Not Supported</span>
+            <div><strong>Debiasing Lowers Real-vs-Real FPR:</strong> <code>E9-full</code> raises OpenFake AUC (<code>0.487 &rarr; 0.547</code>, <code>p = 0.001</code>) but has higher Real-vs-Real FPR than <code>E9-b</code> on Kaggle FFHQ (<code>11.49%</code> vs <code>1.71%</code>) and OpenFake (<code>42.7%</code> vs <code>37.4%</code>).</div>
+          </div>
+        </div>
+
+        <div class="panel-header" style="margin-top: 20px;"><h2>Key Limitations &amp; Caveats</h2></div>
+        <ul class="caveat-list">
+          <li><strong>Open-world modern generators:</strong> All DFF-trained models stay near chance on OpenFake (best AUC <code>0.579</code>, CLIP) and should not be deployed on 2024–2026 commercial generators without retraining.</li>
+          <li><strong>OpenFake face-filter bias:</strong> Face filtering discarded <code>94.88%</code> of OpenFake reals vs <code>32.43%</code> of fakes.</li>
+          <li><strong>E0 shortcut &amp; compression history:</strong> Lossless PNG does not erase pre-existing JPEG traces in <code>wiki</code> reals or resize-ratio traces from 512&times;512 fakes.</li>
+          <li><strong>Single-seed protocol note:</strong> E1 ResNet-50, CLIP, E5, E7, <code>e9_a</code>, and E3 LOGO runs are single-seed (<em>indicative</em>) with 1,000-sample bootstrap 95% CIs.</li>
+        </ul>
+      </section>
+    </div>
+  </main>
+
+  <!-- Lightbox Modal -->
   <div class="lightbox" id="lightbox" hidden>
     <div class="lightbox-inner">
       <div class="lightbox-bar">
         <span id="lightboxTitle">—</span>
         <button type="button" class="text-btn" id="lightboxClose">Close (Esc)</button>
       </div>
-      <img id="lightboxImg" alt="Zoomed forensic image" />
+      <div class="lightbox-img-wrap">
+        <img id="lightboxImg" alt="Full-resolution forensic view" />
+      </div>
     </div>
   </div>
 
