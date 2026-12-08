@@ -198,7 +198,8 @@ snapshot_download(
   * Computes compact radial band-energy descriptors (low / mid / high-frequency log-energy ratios across Y, Cb, Cr) from the raw DCT spectrum $s(x) \in \mathbb{R}^{B \times 9}$.
   * Small MLP predicts a per-image reliability gate $\alpha(x) = \sigma(\text{MLP}(s(x))) \in (0, 1)^{B \times 256}$ (or scalar $\alpha(x) \in (0, 1)$ for interpretability):
     $$f_{\text{fused}} = (1 - \alpha(x)) \odot f_{\text{clip\_proj}} + \alpha(x) \odot f_{\text{ycbcr\_dct}}$$
-  * Automatically trusts the YCbCr DCT branch on clean images and smoothly shifts weight to the Frozen CLIP semantic stream when JPEG compression, blur, noise, or resizing destroys high-frequency energy (verifiable by plotting mean $\alpha(x)$ across E4 distortion severities!).
+  * *Hypothesis:* trusts the YCbCr DCT branch on clean images and shifts weight to the Frozen CLIP stream when distortions destroy high-frequency energy (verifiable by plotting mean $\alpha(x)$ across E4 severities).
+  * **Measured outcome (not supported):** $\alpha(x)$ does not collapse but is nearly constant (`e9_full` 0.235–0.257 across all 13 distortions); in `e9_b` it moves toward DCT (0.30 → 0.38) under noise/blur. The gate acts as a learned fixed mixing weight rather than an adaptive reliability switch.
 * **Forensic Debiasing Training Recipe:**
   * Add random grayscale matching (`ToGray(p=0.10)`) to neutralize the discovered 9.5% grayscale-real confounder in `wiki`, paired with on-the-fly distortion augmentation (`JPEG 30–95`, blur, noise, resize).
   * **CRITICAL Implementation Guard:** Whenever on-the-fly augmentations (`ToGray` or distortions in `E9-full`) or distorted test inputs (E4) are active, pass the augmented/distorted image through the **frozen CLIP ViT-L/14 encoder under `torch.no_grad()`** so both branches see the exact same input (never mix clean cached CLIP embeddings with distorted DCT inputs!). Clean cached CLIP embeddings are used only for unaugmented runs (`E9-a`, `E9-b`, and clean E1/E3 CLIP probes).
@@ -234,7 +235,10 @@ snapshot_download(
 
 ## 9. Live Progress & Ordered Remaining Execution Roadmap (Track A)
 
-### Completed & Verified — **100% TRACK A COMPLETE** (`131.53` Colab Units Remaining)
+### Completed & Verified — All Experiments E0–E9 Executed (`131.53` Colab Units Remaining)
+
+> [!IMPORTANT]
+> **Protocol deviation:** E3 LOGO was run with **1 seed (`42`)** for all models (user-approved "Option B") instead of the Track A 3 seeds for EffNet-B0 & Dual-Branch. All E3 numbers are labeled *indicative* with bootstrap 95% CIs. See `results/results_summary.md` Sections 9–10 for honest hypothesis outcomes and caveats.
 * **Steps 1–3 (Colab):** 120,000 real DFF images verified (`0` corrupt), pinned DFF & OpenFake SHAs/licenses, E0 shortcut baseline (`LogReg AUC = 0.9733`, `LightGBM AUC = 1.0000`, 9.5% grayscale-real confounder discovered), zero-leakage `metadata.csv` (`84k/18k/18k`), YuNet 120k lossless PNG preprocessing (`1.15%–1.52%` fallback per class, `528.85 img/s` decode).
 * **Steps 4–5 + E1 & E2 (Colab L4, 8/8 runs synced & audited):**
   * E1 Frozen CLIP ViT-L/14 (`s42`, *indicative*): `AUC = 0.9917 [0.9907, 0.9926]`, `EER = 4.53%` (+ 120k embeddings cached).
