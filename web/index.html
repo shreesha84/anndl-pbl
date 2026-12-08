@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Deepfake Forensic Inspector — Track A</title>
+  <title>Deepfake Forensic Inspector</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -11,7 +11,7 @@
     <div class="topbar-left">
       <span class="brand-mark" aria-hidden="true"></span>
       <span class="brand-title">Deepfake Forensic Inspector</span>
-      <span class="brand-tag mono">Track A</span>
+      <span class="brand-tag mono">v1.0</span>
     </div>
 
     <nav class="nav-tabs" role="tablist" aria-label="Workspace sections">
@@ -235,25 +235,25 @@
   <main class="view" id="view-benchmarks">
     <div class="page-wrap">
       <div class="kpi-row">
-        <div class="kpi-card">
+        <div class="kpi-card kpi-blue">
           <span class="kpi-label">Best In-Domain (3 Seeds)</span>
           <span class="kpi-val mono">0.9980</span>
-          <span class="kpi-sub">E9-b ROC-AUC &middot; EER 2.12%</span>
+          <span class="kpi-sub">Hybrid Clean ROC-AUC &middot; EER 2.12%</span>
         </div>
-        <div class="kpi-card">
-          <span class="kpi-label">E3 Unseen-Generator LOGO</span>
+        <div class="kpi-card kpi-teal">
+          <span class="kpi-label">Unseen-Generator LOGO</span>
           <span class="kpi-val mono">3 / 3 #1</span>
-          <span class="kpi-sub">E9-b beats all baselines (p = 0.001)</span>
+          <span class="kpi-sub">Hybrid beats all baselines (p = 0.001)</span>
         </div>
-        <div class="kpi-card">
-          <span class="kpi-label">E4 13-Distortion Floor</span>
+        <div class="kpi-card kpi-indigo">
+          <span class="kpi-label">13-Distortion Robustness</span>
           <span class="kpi-val mono">&ge; 0.9700</span>
-          <span class="kpi-sub">E9-full across JPEG, blur, noise, resize</span>
+          <span class="kpi-sub">Debiased Hybrid across JPEG, blur, noise, resize</span>
         </div>
-        <div class="kpi-card">
+        <div class="kpi-card kpi-amber">
           <span class="kpi-label">Zero-Shot Kaggle 140k</span>
           <span class="kpi-val mono">0.7880</span>
-          <span class="kpi-sub">E9-b (+31% vs CNNs) &middot; 1.71% FPR</span>
+          <span class="kpi-sub">+31% AUC vs CNNs &middot; 1.71% Real FPR</span>
         </div>
       </div>
 
@@ -277,8 +277,8 @@
   <main class="view" id="view-figures">
     <div class="page-wrap">
       <div class="section-intro">
-        <h2>Verified Publication Figures</h2>
-        <p>All figures are generated directly from Track A evaluation runs (E0–E9). Click any figure to open full-resolution inspection.</p>
+        <h2>Publication Figures</h2>
+        <p>All figures are generated directly from our empirical evaluation suite across 120,000 face images. Click any figure to open full-resolution inspection.</p>
       </div>
       <div class="figures-grid" id="figuresGrid"></div>
     </div>
