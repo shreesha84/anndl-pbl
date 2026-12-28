@@ -1,0 +1,32 @@
+{
+  "scope": "Quick",
+  "seed": 42,
+  "metadata_rows": 120000,
+  "metadata_local_copy": "C:\\content\\metadata_local.csv",
+  "raw_files_found": 120000,
+  "metadata_raw_expected": 120000,
+  "missing_raw_count": 0,
+  "missing_raw_examples": [],
+  "extra_raw_count": 0,
+  "per_generator_rows": {
+    "inpainting": 30000,
+    "insight": 30000,
+    "text2img": 30000,
+    "wiki": 30000
+  },
+  "test_source_ids_available": 4500,
+  "sampled_test_source_ids": 750,
+  "sampled_rows": 3000,
+  "sample_label_counts": {
+    "1": 2250,
+    "0": 750
+  },
+  "sample_generator_counts": {
+    "wiki": 750,
+    "inpainting": 750,
+    "insight": 750,
+    "text2img": 750
+  },
+  "sample_source_ids_csv": "results/v3/sample_source_ids.csv",
+  "sample_metadata_local_csv": "C:\\content\\sample_test_metadata.csv"
+}

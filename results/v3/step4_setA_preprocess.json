@@ -1,0 +1,42 @@
+{
+  "image_size": 224,
+  "bbox_margin": 1.3,
+  "detector": "opencv_yunet_2023mar",
+  "num_workers": 8,
+  "total_images": 3000,
+  "skipped_existing": 0,
+  "elapsed_seconds": 57.32,
+  "images_per_second": 52.34,
+  "png_decode_benchmark_ips_single_thread": 63.81,
+  "overall_fallback_rate": 0.013333,
+  "per_class_fallback": {
+    "inpainting": {
+      "total": 750,
+      "face_detected": 740,
+      "fallback_centered_square": 10,
+      "fallback_rate": 0.013333
+    },
+    "insight": {
+      "total": 750,
+      "face_detected": 733,
+      "fallback_centered_square": 17,
+      "fallback_rate": 0.022667
+    },
+    "text2img": {
+      "total": 750,
+      "face_detected": 741,
+      "fallback_centered_square": 9,
+      "fallback_rate": 0.012
+    },
+    "wiki": {
+      "total": 750,
+      "face_detected": 746,
+      "fallback_centered_square": 4,
+      "fallback_rate": 0.005333
+    }
+  },
+  "png_files_expected": 3000,
+  "png_files_present": 3000,
+  "png_missing_count": 0,
+  "elapsed_wall_seconds": 73.41
+}

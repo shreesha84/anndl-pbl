@@ -1,0 +1,23 @@
+{
+  "scope": "Quick",
+  "benchmark_model": "EfficientNet-B0",
+  "benchmark_checkpoint": "outputs/deepfake_project/checkpoints/E1_efficientnet_b0_42.pt",
+  "n_images": 64,
+  "elapsed_seconds": 3.035,
+  "images_per_second_cpu": 21.091,
+  "e7_test_overlap_rows_quick_sample": 1304,
+  "per_set_forward_passes_quick": 29216,
+  "projected_forward_passes_quick_inference": 175296,
+  "sets_included": [
+    "A",
+    "B",
+    "D",
+    "S",
+    "J",
+    "C"
+  ],
+  "projected_quick_inference_seconds_cpu_from_effnet_rate": 8311.5,
+  "projected_quick_inference_hours_cpu_from_effnet_rate": 2.31,
+  "note": "Projection uses EfficientNet-B0 CPU throughput for all models/sets; rough context only.",
+  "clip_benchmark": "SKIPPED (Quick scope skips every CLIP step)"
+}

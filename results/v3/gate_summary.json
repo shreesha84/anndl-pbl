@@ -1,0 +1,16 @@
+{
+  "scope": "Quick",
+  "gate_threshold_mean_abs_prob_diff": 0.01,
+  "models_evaluated": 15,
+  "models_passed": 11,
+  "models_failed": 4,
+  "max_mean_abs_prob_diff": 0.036102311783884455,
+  "inference_seconds_total": 1096.83,
+  "wall_seconds": 1099.8,
+  "failed_models": [
+    "E1/resnet50/s42",
+    "E3_LOGO_insight/efficientnet_b0/s42",
+    "E3_LOGO_text2img/efficientnet_b0/s42",
+    "E7/freq_only/s42"
+  ]
+}

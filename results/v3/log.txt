@@ -1,0 +1,36 @@
+[2026-12-28T16:41:51Z] STEP 1 backup: copied whole project (623 files, 784.9 MB) to C:\Users\Suhas Raghavendra\Desktop\anndl-pbl-backup-v5-20261228; duration_s=NA (completed before logging started)
+[2026-12-28T16:41:51Z] STEP 2 local config created: configs/local.yaml -> local staging C:/Users/Suhas Raghavendra/Desktop/dff_v5_local; Yunet copied to staging models/; old results untouched
+[2026-12-28T16:44:21Z] STEP 1 inventory: START
+[2026-12-28T16:44:46Z] STEP 1 inventory: DONE duration_s=25.34 files=267 pt=32 joblib=4 npz=230 metadata=1 load_failures=0 quick_audited_models=21
+[2026-12-28T16:45:07Z] STEP 1 data download: OpenRL/DeepFakeFace pinned revision eb2a54fbf2567790bd3dc61d09fdaade6bb6c31c downloaded to C:\content\dff_raw (5.06 GB zips); duration_s=149.1; note: repo .env LOCAL_STAGING_DIR=/content overrode config path to drive-root C:\content, so staging is C:\content
+[2026-12-28T16:45:07Z] STEP 2 environment: created .venv (--system-site-packages) with CPU torch 2.15.0+cpu; installed scikit-learn 1.6.1 to match joblib warning (was 1.5.1); updated requirements.txt (joblib, fastapi, uvicorn, python-multipart, albumentations>=2.0, scikit-learn==1.6.1)
+[2026-12-28T16:47:35Z] STEP 1 inventory: START
+[2026-12-28T16:47:51Z] STEP 1 inventory: DONE duration_s=15.31 files=267 pt=32 joblib=4 npz=230 metadata=1 load_failures=0 quick_audited_models=15
+[2026-12-28T16:49:35Z] STEP 1 data extraction: extracted DFF zips (wiki/inpainting/insight/text2img) to C:\content\dff_raw; counts wiki=30000 inpainting=30000 insight=30000 text2img=30000; duration_s=211.4
+[2026-12-28T16:49:36Z] STEP 3 data: START
+[2026-12-28T16:50:00Z] STEP 3 data: DONE duration_s=23.59 raw_files=120000 missing_raw=0 extra_raw=0 sampled_source_ids=750 sampled_rows=3000 saved=results\v3\sample_source_ids.csv
+[2026-12-28T16:50:27Z] STEP 4 Set A build: START
+[2026-12-28T16:51:41Z] STEP 4 Set A build: DONE duration_s=73.41 rows=3000 png_present=3000 png_missing=0 overall_fallback_rate=0.013333 per_class_fallback=[inpainting: 10/750 (0.013333), insight: 17/750 (0.022667), text2img: 9/750 (0.012), wiki: 4/750 (0.005333)]
+[2026-12-28T16:52:53Z] STEP 2 benchmark: START (Quick scope: EfficientNet-B0 only; CLIP skipped)
+[2026-12-28T16:52:59Z] STEP 2 benchmark: DONE duration_s=5.61 model=EfficientNet-B0 images=64 elapsed_s=3.03 ips=21.09 projected_quick_total_forward_passes=175296 projected_quick_inference_hours_cpu=2.31 clip_benchmark=SKIPPED_QUICK_SCOPE
+[2026-12-28T16:56:28Z] STEP 4 gate: START
+[2026-12-28T16:56:30Z] STEP 2 config clarification: repo .env sets LOCAL_STAGING_DIR=/content, which overrides configs/local.yaml paths at load time; on this Windows laptop /content maps to C:\content. Data staged in C:\content\dff_raw and C:\content\dff_png; YuNet in C:\content\models. configs/local.yaml paths updated to C:/content.
+[2026-12-28T16:56:30Z] STEP 1 data source note: original raw DFF images/zips were missing from the laptop; per approved override, downloaded pinned OpenRL/DeepFakeFace revision eb2a54fbf2567790bd3dc61d09fdaade6bb6c31c and extracted it to C:\content\dff_raw (120000 images across 4 classes).
+[2026-12-28T16:59:14Z] STEP 4 gate [1/15] E1/efficientnet_b0/s42 PASS rows=3000 subset=all_test mean_abs_diff=0.00408678 max_abs_diff=0.308453 orig_auc=0.993994 new_auc=0.994004 inference_s=164.34
+[2026-12-28T17:05:11Z] STEP 4 gate [2/15] E1/resnet50/s42 FAIL rows=3000 subset=all_test mean_abs_diff=0.0112744 max_abs_diff=0.580638 orig_auc=0.996176 new_auc=0.995934 inference_s=356.67
+[2026-12-28T17:06:25Z] STEP 4 gate [3/15] E2/dual_branch/s42 PASS rows=3000 subset=all_test mean_abs_diff=0.00252583 max_abs_diff=0.318956 orig_auc=0.996215 new_auc=0.996191 inference_s=73.75
+[2026-12-28T17:07:03Z] STEP 4 gate [4/15] E3_LOGO_inpainting/dual_branch/s42 PASS rows=1500 subset=held_out_inpainting_plus_reals mean_abs_diff=0.00587122 max_abs_diff=0.293728 orig_auc=0.988085 new_auc=0.988127 inference_s=37.85
+[2026-12-28T17:07:34Z] STEP 4 gate [5/15] E3_LOGO_inpainting/efficientnet_b0/s42 PASS rows=1500 subset=held_out_inpainting_plus_reals mean_abs_diff=0.00862604 max_abs_diff=0.370005 orig_auc=0.971199 new_auc=0.971499 inference_s=31.52
+[2026-12-28T17:08:13Z] STEP 4 gate [6/15] E3_LOGO_insight/dual_branch/s42 PASS rows=1500 subset=held_out_insight_plus_reals mean_abs_diff=0.00875601 max_abs_diff=0.330067 orig_auc=0.880727 new_auc=0.881038 inference_s=38.93
+[2026-12-28T17:08:46Z] STEP 4 gate [7/15] E3_LOGO_insight/efficientnet_b0/s42 FAIL rows=1500 subset=held_out_insight_plus_reals mean_abs_diff=0.0119492 max_abs_diff=0.462709 orig_auc=0.857675 new_auc=0.857152 inference_s=32.79
+[2026-12-28T17:09:27Z] STEP 4 gate [8/15] E3_LOGO_text2img/dual_branch/s42 PASS rows=1500 subset=held_out_text2img_plus_reals mean_abs_diff=0.00828469 max_abs_diff=0.429532 orig_auc=0.979720 new_auc=0.981248 inference_s=40.59
+[2026-12-28T17:10:05Z] STEP 4 gate [9/15] E3_LOGO_text2img/efficientnet_b0/s42 FAIL rows=1500 subset=held_out_text2img_plus_reals mean_abs_diff=0.0111958 max_abs_diff=0.311819 orig_auc=0.956038 new_auc=0.956763 inference_s=37.95
+[2026-12-28T17:11:33Z] STEP 4 gate [10/15] E5/dual_branch_distaug/s42 PASS rows=3000 subset=all_test mean_abs_diff=0.00190678 max_abs_diff=0.132677 orig_auc=0.994046 new_auc=0.993996 inference_s=88.57
+[2026-12-28T17:12:48Z] STEP 4 gate [11/15] E5/efficientnet_b0_distaug/s42 PASS rows=3000 subset=all_test mean_abs_diff=0.00374325 max_abs_diff=0.241109 orig_auc=0.990213 new_auc=0.990225 inference_s=74.49
+[2026-12-28T17:12:58Z] STEP 4 gate [12/15] E7/freq_only/s42 FAIL rows=1304 subset=e7_50k_test_overlap mean_abs_diff=0.0361023 max_abs_diff=0.32526 orig_auc=0.816470 new_auc=0.810130 inference_s=10.16
+[2026-12-28T17:13:37Z] STEP 4 gate [13/15] E7/fusion_no_aux/s42 PASS rows=1304 subset=e7_50k_test_overlap mean_abs_diff=0.00500122 max_abs_diff=0.416532 orig_auc=0.992292 new_auc=0.992294 inference_s=38.53
+[2026-12-28T17:14:15Z] STEP 4 gate [14/15] E7/fusion_with_aux/s42 PASS rows=1304 subset=e7_50k_test_overlap mean_abs_diff=0.00493126 max_abs_diff=0.457375 orig_auc=0.994042 new_auc=0.994094 inference_s=38.24
+[2026-12-28T17:14:47Z] STEP 4 gate [15/15] E7/spatial_only/s42 PASS rows=1304 subset=e7_50k_test_overlap mean_abs_diff=0.00076627 max_abs_diff=0.105781 orig_auc=0.982735 new_auc=0.982731 inference_s=32.44
+[2026-12-28T17:14:48Z] STEP 4 gate: DONE duration_s=1099.80 evaluated=15 passed=11 failed=4 max_mean_abs_diff=0.0361023 inference_seconds=1096.83
+[2026-12-28T17:14:48Z] STEP 4 gate: STOP - gate failure; models excluded/reported per plan rule 7
+[2026-12-28T17:15:09Z] STEP 4 gate: FAILURES excluded per plan Step 4 and rule 7: E1/resnet50/s42 mean_abs_diff=0.0112744; E3_LOGO_insight/efficientnet_b0/s42 mean_abs_diff=0.0119492; E3_LOGO_text2img/efficientnet_b0/s42 mean_abs_diff=0.0111958; E7/freq_only/s42 mean_abs_diff=0.0361023. Passed=11/15. STOP: Steps 5-10 not started.
