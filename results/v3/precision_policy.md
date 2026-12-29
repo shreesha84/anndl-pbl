@@ -26,4 +26,12 @@ is superseded by matching autocast precision from the saved prediction logits:
   (`A, B, D, S, J, C`) for Step 5 onward; the previous fp32 instruction no
   longer applies.
 
+Execution status (2026-12-29): the fully offline Kaggle batch gate was pushed as
+kernel versions 2 and 3, but Kaggle launched CPU-only containers
+(`torch 2.11.0+cpu`, no `nvidia-smi`) despite explicit `NvidiaTeslaT4` metadata.
+Fresh script and notebook GPU probe kernels showed the same CPU-only behavior,
+matching Kaggle's phone-verification gate for GPU access. No gate results are
+available yet. Phone verification at https://www.kaggle.com/settings is
+required before re-pushing the kernel.
+
 Run log: `results/v3/log.txt` and Kaggle `/kaggle/working/results_v3_full/log.txt`.

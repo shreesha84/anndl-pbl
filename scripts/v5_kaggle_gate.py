@@ -1,11 +1,14 @@
 """Implementation Plan v5 - Kaggle T4 batch gate fix (Quick) + Full-scope gate.
 
-Runs as a Kaggle batch kernel (script) on a T4 GPU, saving all outputs under
-/kaggle/working:
+Runs as a fully offline Kaggle batch kernel (script) on a T4 GPU, saving all
+outputs under /kaggle/working:
 
-  1. Rebuilds Quick Set A (750 test source_ids, seed 42) and Full Set A (1500
-     test source_ids, seed 42) from pinned OpenRL/DeepFakeFace raw archives with
-     the project's original YuNet preprocessing (src/data/preprocess.py).
+  1. Consumes prebuilt Quick Set A (750 test source_ids, seed 42, 3,000 PNGs)
+     and Full Set A (1500 test source_ids, seed 42, 6,000 PNGs) PNGs and
+     metadata from the attached artifact dataset.  Those PNGs were built
+     locally from pinned OpenRL/DeepFakeFace raw files with the project's
+     original YuNet preprocessing (src/data/preprocess.py); the Kaggle kernel
+     has no internet and therefore does not download raw DFF or pip install.
   2. Reruns all 15 Quick audited models with precision matched to the saved
      logits (bfloat16 when saved logits are bfloat16-exact, float16 otherwise),
      reporting old vs new mean absolute probability differences (the 4 old
@@ -14,6 +17,8 @@ Runs as a Kaggle batch kernel (script) on a T4 GPU, saving all outputs under
      hybrids) on Full Set A with matching precision.  Gate threshold stays
      mean abs prob diff < 0.01.  Passing models are recorded with the precision
      to reuse on every set (A, B, D, S, J, C); failures are excluded/reported.
+     The OpenCLIP ViT-L-14 OpenAI visual weights and open_clip/vendor packages
+     are bundled in the artifact dataset for offline use.
   4. Writes failure diagnostics (rebuilt image hash comparison, fallback rates,
      library versions) and per-model precision map.
 """
@@ -51,6 +56,9 @@ QUICK_FAILED = {
     ("E7", "freq_only", 42),
 }
 
+CLIP_WEIGHTS_FILENAME = "vit_l14_openai_visual_fp32.safetensors"
+_LOCAL_CLIP_CACHE: dict = {}
+
 REQUIRED_IN_FULL = {
     "torch": "torch",
     "torchvision": "torchvision",
@@ -60,6 +68,7 @@ REQUIRED_IN_FULL = {
     "sklearn": "sklearn",
     "joblib": "joblib",
     "huggingface_hub": "huggingface_hub",
+    "safetensors": "safetensors",
     "open_clip": "open_clip",
 }
 
@@ -72,14 +81,18 @@ def log(msg: str) -> None:
         f.write(line + "\n")
 
 
-def install_missing() -> None:
-    pip_map = {"open_clip": "open_clip_torch", "cv2": "opencv-python-headless"}
-    for mod, pkg in REQUIRED_IN_FULL.items():
-        if importlib.util.find_spec(mod) is None:
-            log(f"Installing missing dependency: {pkg}")
-            subprocess.check_call(
-                [sys.executable, "-m", "pip", "install", "-q", pip_map.get(mod, mod)]
-            )
+def setup_vendor_and_validate(art: Path) -> None:
+    """Use bundled pure-Python/Linux-wheel vendor packages; never pip install."""
+    vendor = art / "vendor"
+    if vendor.is_dir() and str(vendor) not in sys.path:
+        sys.path.insert(0, str(vendor))
+    missing = [mod for mod in REQUIRED_IN_FULL if importlib.util.find_spec(mod) is None]
+    if missing:
+        raise RuntimeError(
+            f"Missing dependencies even after adding artifact vendor dir {vendor}: {missing}. "
+            "This kernel is offline and does not run pip install."
+        )
+    log(f"Dependency check OK (vendor={'loaded from ' + str(vendor) if vendor.is_dir() else 'not needed'})")
 
 
 def discover_artifacts() -> Path:
@@ -171,96 +184,99 @@ def select_sample_source_ids(master, n_ids: int) -> list[str]:
     return [str(x) for x in chosen]
 
 
-def build_sample_df(master, chosen_ids: list[str], raw_root: Path, png_root: Path):
-    chosen_set = set(map(str, chosen_ids))
-    sample = master[master["source_id"].astype(str).isin(chosen_set)].copy()
-    sample = sample.sort_index().reset_index(drop=True)
+def load_prebuilt_sample(art: Path, chosen_ids: list[str], meta_filename: str, png_root: Path):
+    """Load deterministic prebuilt Set A metadata and map paths into artifact PNGs."""
+    import pandas as pd
+
+    meta_path = art / meta_filename
+    if not meta_path.is_file():
+        raise FileNotFoundError(f"Missing prebuilt Set A metadata: {meta_path}")
+    sample = pd.read_csv(
+        meta_path, dtype={"source_id": str, "rel_png_path": str, "rel_path": str}
+    )
+    sample["source_id"] = sample["source_id"].astype(str)
+    expected = set(map(str, chosen_ids))
+    got = set(sample["source_id"].unique())
+    if got != expected:
+        raise ValueError(
+            f"{meta_filename} source_ids mismatch vs deterministic seed-42 selection: "
+            f"missing={len(expected - got)} extra={len(got - expected)}"
+        )
     per_id = sample.groupby("source_id").size()
     if not (per_id == 4).all():
-        raise ValueError(f"Sampled source_ids do not all have 4 images: {per_id.value_counts().to_dict()}")
-    sample["raw_path"] = sample["rel_path"].astype(str).map(lambda r: str(raw_root / r))
+        raise ValueError(
+            f"{meta_filename} source_ids do not all have 4 rows: {per_id.value_counts().to_dict()}"
+        )
+    sample = sample.sort_index().reset_index(drop=True)
+    # Override any stale local absolute path columns with the artifact mount path.
     sample["path"] = sample["rel_png_path"].astype(str).map(lambda r: str(png_root / r))
+    sample["raw_path"] = sample["rel_path"].astype(str).map(lambda r: str(WORK / "dff_raw" / r))
+    missing_png = [p for p in sample["path"].astype(str) if not Path(p).is_file()]
+    if missing_png:
+        raise FileNotFoundError(
+            f"{meta_filename} missing {len(missing_png)} PNGs under {png_root}, e.g. {missing_png[:3]}"
+        )
     return sample
 
 
-def download_dff_zips() -> Path:
-    from huggingface_hub import snapshot_download
+def preprocess_summary_from_df(sample) -> dict:
+    import pandas as pd
 
-    zip_dir = WORK / "dff_zips"
-    zip_dir.mkdir(parents=True, exist_ok=True)
-    expected = [zip_dir / f"{c}.zip" for c in ("wiki", "inpainting", "insight", "text2img")]
-    if all(p.is_file() and p.stat().st_size > 100_000_000 for p in expected):
-        log("DFF raw zips already present in working dir; skipping download")
-        return zip_dir
-    log(f"Downloading pinned {DFF_REPO} rev={DFF_REVISION[:12]} (4 zips) -> {zip_dir}")
-    snapshot_download(
-        repo_id=DFF_REPO,
-        repo_type="dataset",
-        revision=DFF_REVISION,
-        local_dir=str(zip_dir),
-        allow_patterns=["*.zip"],
-    )
-    return zip_dir
+    def is_true(series) -> "pd.Series":
+        return series.astype(str).str.lower().isin(("true", "1"))
 
-
-def extract_needed_raw(zip_dir: Path, raw_root: Path, needed_rel: set[str]) -> dict:
-    """Extract only the needed raw image members from the class zips."""
-    raw_root.mkdir(parents=True, exist_ok=True)
-    needed_by_class: dict[str, set[str]] = {}
-    for rel in needed_rel:
-        cls = rel.split("/", 1)[0]
-        needed_by_class.setdefault(cls, set()).add(rel)
-    counts = {}
-    for cls in ("wiki", "inpainting", "insight", "text2img"):
-        rels = needed_by_class.get(cls, set())
-        if not rels:
-            continue
-        zpath = zip_dir / f"{cls}.zip"
-        found = set()
-        with zipfile.ZipFile(zpath) as zf:
-            for member in zf.infolist():
-                if member.is_dir():
-                    continue
-                parts = list(Path(member.filename).parts)
-                if "__MACOSX" in parts or Path(member.filename).name.startswith("._"):
-                    continue
-                while parts and parts[0].lower() == cls.lower():
-                    parts.pop(0)
-                if not parts:
-                    continue
-                rel = cls + "/" + "/".join(parts)
-                if rel not in rels or rel in found:
-                    continue
-                dest = raw_root / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(member, "r") as src_f, dest.open("wb") as dst_f:
-                    dst_f.write(src_f.read())
-                found.add(rel)
-        missing = rels - found
-        if missing:
-            raise FileNotFoundError(
-                f"{cls}.zip missing {len(missing)} needed images, e.g. {sorted(missing)[:3]}"
-            )
-        counts[cls] = len(found)
-    return counts
-
-
-def preprocess_sample(sample_df, png_root: Path, num_workers: int, out_meta: Path):
-    from src.data.preprocess import preprocess_dff_to_png
-
-    cfg = {
-        "paths": {"local_staging_dir": str(WORK / "staging")},
-        "preprocessing": {"image_size": 224, "bbox_margin": 1.3},
+    fallback = is_true(sample["crop_fallback"]).to_numpy()
+    per_class = {}
+    for gen, sub in sample.groupby(sample["generator"].astype(str)):
+        m = is_true(sub["crop_fallback"]).to_numpy()
+        per_class[str(gen)] = {
+            "total": int(len(sub)),
+            "face_detected": int((~m).sum()),
+            "fallback_centered_square": int(m.sum()),
+            "fallback_rate": round(float(m.mean()) if len(m) else 0.0, 6),
+        }
+    return {
+        "total_images": int(len(sample)),
+        "overall_fallback_rate": round(float(fallback.mean()) if len(fallback) else 0.0, 6),
+        "per_class_fallback": per_class,
+        "png_files_expected": int(len(sample)),
+        "png_files_present": int(len(sample)),
+        "png_missing_count": 0,
     }
-    final_df, summary = preprocess_dff_to_png(sample_df, cfg, overwrite=False, num_workers=num_workers)
-    missing = [p for p in final_df["path"].astype(str) if not Path(p).is_file()]
-    if missing:
-        raise RuntimeError(f"Preprocessing left {len(missing)} missing PNGs")
-    summary["png_files_expected"] = int(len(final_df))
-    summary["png_files_present"] = int(len(final_df) - len(missing))
-    summary["png_missing_count"] = len(missing)
-    final_df.to_csv(out_meta, index=False)
-    return final_df, summary
+
+
+def load_local_clip_model(weights_path: Path, device):
+    """Create OpenCLIP ViT-L-14 with OpenAI QuickGELU/preprocess + local visual weights."""
+    key = (str(weights_path), str(device))
+    if key in _LOCAL_CLIP_CACHE:
+        return _LOCAL_CLIP_CACHE[key]
+    import open_clip
+    from safetensors.torch import load_file
+
+    if not weights_path.is_file():
+        raise FileNotFoundError(f"Missing bundled OpenCLIP visual weights: {weights_path}")
+    model, _, preprocess = open_clip.create_model_and_transforms(
+        "ViT-L-14",
+        pretrained=None,
+        force_quick_gelu=True,
+        pretrained_text=False,
+    )
+    state = load_file(str(weights_path))
+    visual_state = {
+        k[len("visual."):]: v for k, v in state.items() if k.startswith("visual.")
+    }
+    if not visual_state:
+        raise RuntimeError(f"No visual.* keys found in local CLIP weights {weights_path}")
+    incompatible = model.visual.load_state_dict(visual_state, strict=True)
+    if incompatible.missing_keys or incompatible.unexpected_keys:
+        raise RuntimeError(f"CLIP visual state dict mismatch: {incompatible}")
+    model = model.to(device).eval()
+    log(
+        f"Loaded local OpenCLIP ViT-L-14 OpenAI visual weights: {weights_path} "
+        f"({len(visual_state)} tensors, force_quick_gelu=True, pretrained_text=False)"
+    )
+    _LOCAL_CLIP_CACHE[key] = (model, preprocess)
+    return model, preprocess
 
 
 def build_alignment(master, quick_sample, full_sample):
@@ -314,11 +330,13 @@ def build_alignment(master, quick_sample, full_sample):
             eval_df = eval_df.reset_index(drop=True).iloc[order].reset_index(drop=True)
         else:
             eval_df = eval_df.reset_index(drop=True)
+        ref_pos_index = {
+            (str(sid), str(gen)): i
+            for i, (sid, gen) in enumerate(zip(ref["source_id"], ref["generator"].astype(str)))
+        }
         ref_positions = np.array(
             [
-                {k: i for i, k in enumerate(zip(ref["source_id"], ref["generator"].astype(str)))}[
-                    (str(r.source_id), str(r.generator))
-                ]
+                ref_pos_index[(str(r.source_id), str(r.generator))]
                 for r in eval_df.itertuples(index=False)
             ],
             dtype=np.int64,
@@ -412,9 +430,8 @@ def infer_cnn(ckpt_path: Path, eval_df, precision: str):
     return np.concatenate(all_logits, axis=0)
 
 
-def extract_clip_embeddings(eval_df, precision: str, cache_path: Path):
+def extract_clip_embeddings(eval_df, precision: str, cache_path: Path, clip_weights_path: Path):
     import numpy as np
-    import open_clip
     import torch
     from torch.utils.data import DataLoader
     from tqdm import tqdm
@@ -427,8 +444,7 @@ def extract_clip_embeddings(eval_df, precision: str, cache_path: Path):
             return np.asarray(z["embeddings"], dtype=np.float32)
 
     dev = torch.device("cuda")
-    model, _, preprocess = open_clip.create_model_and_transforms("ViT-L-14", pretrained="openai")
-    model = model.to(dev).eval()
+    model, preprocess = load_local_clip_model(clip_weights_path, dev)
     ds = DeepfakeImageDataset(eval_df, mode="clip", transform=None, clip_preprocess=preprocess)
     loader = DataLoader(ds, batch_size=64, shuffle=False, num_workers=4, pin_memory=True)
     amp_dtype = torch_dtype(precision)
@@ -547,6 +563,12 @@ def get_lib_versions() -> dict:
         versions["torchvision"] = torchvision.__version__
     except Exception:
         pass
+    try:
+        import safetensors
+
+        versions["safetensors"] = safetensors.__version__
+    except Exception:
+        pass
     return versions
 
 
@@ -560,7 +582,6 @@ def sha256_file(path: Path) -> str:
 
 def main() -> None:
     t0 = time.perf_counter()
-    install_missing()
     import numpy as np
     import pandas as pd
     import torch
@@ -568,22 +589,47 @@ def main() -> None:
 
     log("KAGGLE GATE RUN: START")
     log(
+        "OFFLINE DATA MODE: consumes prebuilt Set A PNGs/metadata and bundled OpenCLIP "
+        "weights + vendor packages from the artifact dataset; no DFF raw download, no "
+        "pip install. PNGs were rebuilt locally from pinned OpenRL/DeepFakeFace "
+        f"rev={DFF_REVISION[:12]} with src/data/preprocess.py."
+    )
+    log(
         "PRECISION POLICY CHANGE: matching autocast precision replaces the earlier "
         "fp32 instruction: bfloat16 if saved logits are bfloat16-exact, float16 if "
         "saved logits are float16-only; passing models reuse that precision on every "
         "set (A, B, D, S, J, C). Gate threshold stays mean abs prob diff < 0.01."
     )
+    log(
+        f"Torch/CUDA preflight: torch={torch.__version__} built_cuda={torch.version.cuda} "
+        f"cuda_available={torch.cuda.is_available()} device_count={torch.cuda.device_count()} "
+        f"CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES')!r} "
+        f"NVIDIA_VISIBLE_DEVICES={os.environ.get('NVIDIA_VISIBLE_DEVICES')!r}"
+    )
+    try:
+        smi = subprocess.run(
+            ["nvidia-smi", "-L"], capture_output=True, text=True, timeout=30
+        )
+        log(f"nvidia-smi -L rc={smi.returncode} stdout={smi.stdout.strip()!r} stderr={smi.stderr.strip()!r}")
+    except Exception as exc:
+        log(f"nvidia-smi -L failed: {type(exc).__name__}: {exc}")
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA GPU is required for this Kaggle T4 batch run")
     log(
         f"Device: {torch.cuda.get_device_name(0)} capability={torch.cuda.get_device_capability(0)} "
         f"count={torch.cuda.device_count()}"
     )
-    versions = get_lib_versions()
-    log(f"Kaggle library versions: {json.dumps(versions, sort_keys=True)}")
-
     art = discover_artifacts()
     log(f"Artifacts dir: {art}")
+    setup_vendor_and_validate(art)
+    versions = get_lib_versions()
+    log(f"Kaggle library versions: {json.dumps(versions, sort_keys=True)}")
+    try:
+        bf16_supported = bool(torch.cuda.is_bf16_supported())
+    except Exception as exc:
+        bf16_supported = f"error:{type(exc).__name__}:{exc}"
+    log(f"CUDA bfloat16 autocast support (incl. PyTorch emulation): {bf16_supported}")
+
     code_root = art / "code" if (art / "code").is_dir() else art
     if str(code_root) not in sys.path:
         sys.path.insert(0, str(code_root))
@@ -595,6 +641,14 @@ def main() -> None:
     local_versions_path = art / "local_versions.json"
     quick_hash_manifest = art / "quick_png_sha256.csv"
     local_quick_prep = art / "results_v3" / "step4_setA_preprocess.json"
+    local_full_prep = art / "results_v3" / "step4_setA_full_preprocess.json"
+    clip_weights_path = art / "clip_weights" / CLIP_WEIGHTS_FILENAME
+    if not clip_weights_path.is_file():
+        raise FileNotFoundError(f"Missing bundled CLIP weights: {clip_weights_path}")
+    log(
+        f"Prebuilt Set A assets: png_dir={art / 'pngs'} clip_weights={clip_weights_path} "
+        f"bytes={clip_weights_path.stat().st_size}"
+    )
 
     master = pd.read_csv(master_path, dtype={"source_id": str})
     master["source_id"] = master["source_id"].astype(str)
@@ -625,33 +679,19 @@ def main() -> None:
         )
     )
 
-    # Samples and raw extraction.
-    raw_root = WORK / "dff_raw"
-    png_root = WORK / "dff_png"
+    # Prebuilt offline Set A samples (Quick 750 source_ids + Full 1500 source_ids).
+    png_root = art / "pngs"
     quick_ids = select_sample_source_ids(master, QUICK_SOURCE_IDS)
     full_ids = select_sample_source_ids(master, FULL_SOURCE_IDS)
-    quick_sample = build_sample_df(master, quick_ids, raw_root, png_root)
-    full_sample = build_sample_df(master, full_ids, raw_root, png_root)
+    quick_final = load_prebuilt_sample(art, quick_ids, "setA_quick_metadata.csv", png_root)
+    full_final = load_prebuilt_sample(art, full_ids, "setA_full_metadata.csv", png_root)
+    quick_summary = preprocess_summary_from_df(quick_final)
+    full_summary = preprocess_summary_from_df(full_final)
     log(
-        f"Samples: Quick ids={len(quick_ids)} rows={len(quick_sample)}; "
-        f"Full ids={len(full_ids)} rows={len(full_sample)}"
-    )
-    needed_rel = set(quick_sample["rel_path"].astype(str)) | set(full_sample["rel_path"].astype(str))
-    log(f"Needed raw images (Quick union Full)={len(needed_rel)}")
-    zip_dir = download_dff_zips()
-    ext = extract_needed_raw(zip_dir, raw_root, needed_rel)
-    log(f"Extracted raw images per class: {ext}")
-
-    num_workers = min(8, os.cpu_count() or 4)
-    log(f"Preprocessing Quick Set A with {num_workers} workers")
-    quick_final, quick_summary = preprocess_sample(
-        quick_sample, png_root, num_workers, WORK / "setA_quick_metadata.csv"
+        f"Samples (prebuilt offline PNGs): Quick ids={len(quick_ids)} rows={len(quick_final)}; "
+        f"Full ids={len(full_ids)} rows={len(full_final)}"
     )
     log(f"Quick Set A preprocess summary: {json.dumps(quick_summary, sort_keys=True)}")
-    log(f"Preprocessing Full Set A with {num_workers} workers")
-    full_final, full_summary = preprocess_sample(
-        full_sample, png_root, num_workers, WORK / "setA_full_metadata.csv"
-    )
     log(f"Full Set A preprocess summary: {json.dumps(full_summary, sort_keys=True)}")
 
     # Quick rebuilt PNG hash diagnostic vs local rebuilt PNGs.
@@ -687,6 +727,11 @@ def main() -> None:
     local_quick_fb = None
     if local_quick_prep.is_file():
         local_quick_fb = json.loads(local_quick_prep.read_text(encoding="utf-8")).get("overall_fallback_rate")
+    local_full_fb = None
+    if local_full_prep.is_file():
+        local_full_prep_data = json.loads(local_full_prep.read_text(encoding="utf-8"))
+        local_full_fb = local_full_prep_data.get("overall_fallback_rate")
+        log(f"Local prebuilt Full Set A preprocess summary: {json.dumps(local_full_prep_data, sort_keys=True)}")
 
     align_fn = build_alignment(master, quick_final, full_final)
 
@@ -742,7 +787,10 @@ def main() -> None:
     def get_full_embeddings(enc_precision: str):
         if enc_precision not in emb_cache:
             emb_cache[enc_precision] = extract_clip_embeddings(
-                full_final, enc_precision, WORK / f"clip_embeddings_full_{enc_precision}.npz"
+                full_final,
+                enc_precision,
+                WORK / f"clip_embeddings_full_{enc_precision}.npz",
+                clip_weights_path,
             )
         full_embs = emb_cache[enc_precision]
         key_to_idx = {
@@ -972,12 +1020,21 @@ def main() -> None:
     failed_full = full_df[~full_df["gate_pass"]].to_dict(orient="records")
     failed_quick = quick_df[~quick_df["gate_pass"]].to_dict(orient="records")
     diagnostics = {
+        "data_mode": (
+            "offline prebuilt Set A PNGs/metadata in artifact dataset; built locally from "
+            f"pinned OpenRL/DeepFakeFace rev={DFF_REVISION} with src/data/preprocess.py"
+        ),
+        "prebuilt_quick_metadata": str(art / "setA_quick_metadata.csv"),
+        "prebuilt_full_metadata": str(art / "setA_full_metadata.csv"),
+        "clip_weights_file": str(clip_weights_path),
+        "torch_cuda_is_bf16_supported": bf16_supported,
         "quick_png_hash_vs_local": png_diag,
         "kaggle_library_versions": versions,
         "library_version_differences_local_vs_kaggle": version_compare,
         "quick_fallback_rate_kaggle": quick_summary.get("overall_fallback_rate"),
         "quick_fallback_rate_local": local_quick_fb,
         "full_fallback_rate_kaggle": full_summary.get("overall_fallback_rate"),
+        "full_fallback_rate_local": local_full_fb,
         "full_per_class_fallback": full_summary.get("per_class_fallback"),
         "failed_full_models": failed_full,
         "failed_quick_models": failed_quick,
@@ -1037,7 +1094,9 @@ def main() -> None:
         "note": (
             "Quick scope (750 source_ids, seed 42, CNN only) was used earlier despite "
             "the Full instruction; this Kaggle run gates the instructed Full scope "
-            "(1500 source_ids, all 36 available checkpoints incl. CLIP and hybrid)."
+            "(1500 source_ids, all 36 available checkpoints incl. CLIP and hybrid). "
+            "Run is fully offline using prebuilt local Set A PNGs and bundled OpenCLIP "
+            "ViT-L-14 visual weights + vendor packages in the artifact dataset."
         ),
     }
     (RESULTS / "gate_full_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
