@@ -13,6 +13,8 @@ import {
   readableModel,
   readableColumn,
   readableDistortion,
+  readableGenerator,
+  normalizeTable,
   isDemoMode,
   trapFocus,
   makeVerdictIcon,
@@ -975,10 +977,15 @@ function renderDrawerTable(tableObj) {
       const val = row[col];
       const isNum = val !== "" && val !== null && val !== undefined && Number.isFinite(Number(val));
       let display = val == null ? "" : String(val);
-      if (idx === 0) {
-        display = tableObj.id === "distortions" ? readableDistortion(display) : readableModel(display);
+      if (col === "distortion_name") {
+        display = readableDistortion(display);
+      } else if (col === "Held-Out Generator") {
+        display = readableGenerator(display);
       } else if (col === "Model") {
         display = readableModel(display);
+      } else if (col === "Dataset") {
+        const d = display.toLowerCase();
+        display = d === "kaggle_140k" ? "Kaggle 140k" : d === "openfake_core_test" ? "OpenFake core test" : display;
       }
       const cls = [isNum ? "num" : "", isNum && idx > 0 ? cellHeatClass(col, val) : ""].filter(Boolean).join(" ");
       tr.appendChild(el("td", { className: cls, text: display }));
@@ -991,7 +998,8 @@ function renderDrawerTable(tableObj) {
 
 function renderEvidence(data) {
   state.benchmarks = data;
-  const tables = data.tables || [];
+  // app.py returns CSV rows as arrays; normalize to column-keyed objects for all charts and tables
+  const tables = (data.tables || []).map(normalizeTable);
   const distTable = tables.find((t) => t.id === "distortions");
   const inDomainTable = tables.find((t) => t.id === "in_domain");
   const logoTable = tables.find((t) => t.id === "e3_logo");

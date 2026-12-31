@@ -168,6 +168,25 @@ export function readableGenerator(raw) {
   return GENERATOR_LABEL_MAP[key.toLowerCase()] || key;
 }
 
+/**
+ * Normalize /api/benchmarks table objects.
+ * app.py returns { columns: string[], rows: string[][] } (array of arrays).
+ * Convert each row into an object keyed by columns so charts and tables read real values.
+ */
+export function normalizeTable(table) {
+  if (!table || !Array.isArray(table.columns) || !Array.isArray(table.rows)) return table;
+  const cols = table.columns;
+  const rows = table.rows.map((row) => {
+    if (row && typeof row === "object" && !Array.isArray(row)) return row;
+    const obj = {};
+    cols.forEach((col, i) => {
+      obj[col] = Array.isArray(row) ? (row[i] ?? "") : "";
+    });
+    return obj;
+  });
+  return { ...table, rows };
+}
+
 export function isDemoMode() {
   return new URLSearchParams(window.location.search).get("demo") === "1";
 }
