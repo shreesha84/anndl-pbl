@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=studio-motion-1" />
 </head>
 <body>
   <header class="topbar">
@@ -104,6 +104,7 @@
           <label class="field" for="modelSelect">
             <span class="field-label">Model Checkpoint</span>
             <select id="modelSelect"></select>
+            <span class="drop-hint" id="modelHint" role="status">Loading checkpoints…</span>
           </label>
           <label class="field" for="distortionSelect">
             <span class="field-label">Live Distortion Stress-Test</span>
@@ -445,6 +446,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=checkpoint-status-1"></script>
 </body>
 </html>

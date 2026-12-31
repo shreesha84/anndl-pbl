@@ -103,6 +103,16 @@ MODEL_CHOICES: Dict[str, Dict[str, Any]] = {
 }
 
 _MODEL_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+def _checkpoint_path(spec: Dict[str, Any]) -> Path:
+    """Resolve supported checkpoints in the training output or local folder."""
+    expected = Path(spec["ckpt"])
+    for directory in (expected.parent, REPO_ROOT / "checkpoints"):
+        candidate = directory / expected.name
+        if candidate.is_file():
+            return candidate
+    return expected
 _CLIP_CACHE: Dict[str, Any] = {}
 _YUNET_DETECTOR: Any = None
 
@@ -240,7 +250,7 @@ def _load_model_bundle(choice: str) -> Dict[str, Any]:
     if choice not in MODEL_CHOICES:
         raise ValueError(f"Unknown model choice: {choice}")
     spec = MODEL_CHOICES[choice]
-    ckpt_path = Path(spec["ckpt"])
+    ckpt_path = _checkpoint_path(spec)
     if not ckpt_path.is_file():
         raise FileNotFoundError(f"Checkpoint not found: {ckpt_path}")
 
@@ -411,7 +421,7 @@ def create_fastapi_app() -> Any:
     async def list_models() -> JSONResponse:
         items: List[Dict[str, Any]] = []
         for key, spec in MODEL_CHOICES.items():
-            if Path(spec["ckpt"]).is_file():
+            if _checkpoint_path(spec).is_file():
                 items.append(
                     {
                         "key": key,
@@ -554,7 +564,7 @@ def create_fastapi_app() -> Any:
 
         keys = [
             k for k, spec in MODEL_CHOICES.items()
-            if Path(spec["ckpt"]).is_file() and (scope == "all" or spec["kind"] == "cnn")
+            if _checkpoint_path(spec).is_file() and (scope == "all" or spec["kind"] == "cnn")
         ]
         results = []
         for k in keys:

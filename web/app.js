@@ -7,6 +7,7 @@
 
   // Input controls
   const modelSelect = document.getElementById("modelSelect");
+  const modelHint = document.getElementById("modelHint");
   const distortionSelect = document.getElementById("distortionSelect");
   const dropzone = document.getElementById("dropzone");
   const dropzoneEmpty = document.getElementById("dropzoneEmpty");
@@ -168,9 +169,15 @@
   async function loadModels() {
     try {
       const res = await fetch("/api/models");
+      if (!res.ok) throw new Error("Checkpoint list unavailable");
       const data = await res.json();
       modelsCatalog = data.models || [];
       modelSelect.innerHTML = "";
+      modelSelect.disabled = modelsCatalog.length === 0;
+      modelHint.textContent = modelsCatalog.length
+        ? `${modelsCatalog.length} checkpoint(s) available`
+        : "No checkpoints found. Place a supported .pt file in the checkpoints folder and refresh.";
+      if (!modelsCatalog.length) modelSelect.add(new Option("No checkpoints available", ""));
       modelsCatalog.forEach((m) => {
         const opt = document.createElement("option");
         opt.value = m.key;
@@ -203,6 +210,8 @@
         samplesGrid.appendChild(btn);
       });
     } catch {
+      modelSelect.disabled = true;
+      modelHint.textContent = "Could not load checkpoints. Restart the app and refresh this page.";
       setStatus("err", "API offline");
     }
   }
@@ -231,9 +240,7 @@
     metaName.textContent = file.name || "pasted-image.png";
     metaName.title = file.name || "pasted-image.png";
     metaSize.textContent = formatBytes(file.size);
-    analyzeBtn.disabled = false;
-    compareBtn.disabled = false;
-    stressBtn.disabled = false;
+    updateActionButtons();
     errorBanner.hidden = true;
   }
 
@@ -424,15 +431,20 @@
     });
   }
 
+  function updateActionButtons(busy = false) {
+    const disabled = busy || !selectedFile || !modelSelect.value;
+    analyzeBtn.disabled = disabled;
+    compareBtn.disabled = disabled;
+    stressBtn.disabled = disabled;
+  }
+
   function setBusy(busy, label) {
-    analyzeBtn.disabled = busy || !selectedFile;
-    compareBtn.disabled = busy || !selectedFile;
-    stressBtn.disabled = busy || !selectedFile;
+    updateActionButtons(busy);
     setStatus(busy ? "busy" : "ready", label);
   }
 
   async function runAnalysis() {
-    if (!selectedFile) return;
+    if (!selectedFile || !modelSelect.value) return;
     const form = new FormData();
     form.append("file", selectedFile);
     form.append("model_choice", modelSelect.value);
@@ -542,7 +554,7 @@
   }
 
   async function runStressTest() {
-    if (!selectedFile) return;
+    if (!selectedFile || !modelSelect.value) return;
     const form = new FormData();
     form.append("file", selectedFile);
     form.append("model_choice", modelSelect.value);
