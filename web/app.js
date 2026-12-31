@@ -157,6 +157,7 @@
       const blob = await res.blob();
       const file = new File([blob], sample.filename, { type: "image/png" });
       setFile(file);
+      tileEl.classList.add("selected");
       await runAnalysis();
     } catch {
       errorBanner.textContent = "Could not load built-in sample image.";
@@ -207,8 +208,15 @@
   }
 
   function setFile(file) {
-    if (!file || !file.type.startsWith("image/")) return;
+    if (!file) return;
+    if (!file.type.startsWith("image/") && !(file.type === "" && /\.(png|jpe?g|webp)$/i.test(file.name))) {
+      errorBanner.textContent = "Please choose a PNG, JPEG, or WebP image.";
+      errorBanner.hidden = false;
+      return;
+    }
+    document.querySelectorAll(".sample-tile").forEach((tile) => tile.classList.remove("selected"));
     selectedFile = file;
+    dropzone.classList.add("has-file");
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = URL.createObjectURL(file);
 
@@ -231,6 +239,7 @@
 
   function clearFile() {
     selectedFile = null;
+    dropzone.classList.remove("has-file");
     currentResult = null;
     document.querySelectorAll(".sample-tile").forEach((t) => t.classList.remove("selected"));
     if (previewUrl) {
@@ -716,12 +725,36 @@
   fileInput.addEventListener("change", (e) => {
     if (e.target.files && e.target.files[0]) setFile(e.target.files[0]);
   });
-  dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
-  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+  let dragDepth = 0;
+  const isFileDrag = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
+  window.addEventListener("dragover", (e) => {
+    if (isFileDrag(e)) e.preventDefault();
+  });
+  window.addEventListener("drop", (e) => {
+    if (isFileDrag(e)) e.preventDefault();
+    dragDepth = 0;
+    dropzone.classList.remove("dragover");
+  });
+  dropzone.addEventListener("dragenter", (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    dragDepth += 1;
+    dropzone.classList.add("dragover");
+  });
+  dropzone.addEventListener("dragover", (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  dropzone.addEventListener("dragleave", () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) dropzone.classList.remove("dragover");
+  });
   dropzone.addEventListener("drop", (e) => {
     e.preventDefault();
+    dragDepth = 0;
     dropzone.classList.remove("dragover");
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
+    if (e.dataTransfer?.files.length) setFile(e.dataTransfer.files[0]);
   });
   window.addEventListener("paste", (e) => {
     const items = e.clipboardData && e.clipboardData.items;

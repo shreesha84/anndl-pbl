@@ -1,0 +1,306 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\parskip}{0.6em}
+\setlength{\parindent}{0pt}
+
+\begin{document}
+
+% ==============================================================================
+% SECTION 1: ABSTRACT
+% ==============================================================================
+\section*{Section 1: Abstract}
+\addcontentsline{toc}{section}{Section 1: Abstract}
+
+Deepfake face detection models frequently achieve near-perfect accuracy on in-domain benchmarks while failing catastrophically under post-processing distortions, unseen generative architectures, and cross-dataset domain shifts. In many studies, detectors inadvertently exploit non-semantic dataset shortcuts—such as resolution mismatches, file-format differences, or color-mode imbalances—rather than genuine synthesis artifacts. This project presents a rigorous, leakage-free empirical study and local forensic inspection workbench evaluating spatial CNNs, position-preserving 2D Discrete Cosine Transform (DCT) frequency networks, frozen vision-language representations (\texttt{CLIP ViT-L/14}), and a lightweight \textbf{Spectrum-Gated Frozen CLIP + YCbCr 2D DCT Hybrid} ($\sim 1.2\text{M}$ trainable parameters) across $120{,}000$ face images.
+
+The proposed methodology begins with a forensic metadata audit (\texttt{E0}) on \texttt{OpenRL/DeepFakeFace} and enforces strict \texttt{source\_id} split isolation with YuNet face cropping ($224 \times 224$ lossless PNG). Our hybrid architecture (\texttt{E9}) fuses $768$-dim $L_2$-normalized \texttt{CLIP ViT-L/14} semantic embeddings with a 3-channel YCbCr orthonormal 2D DCT convolutional encoder via a per-sample radial band-energy gate $\alpha(x) \in (0, 1)$, trained with auxiliary branch supervision and optional forensic debiasing (\texttt{ToGray} $p=0.10$ plus JPEG, blur, noise, and downscale augmentations).
+
+Experimental evaluation across held-out in-domain splits ($18{,}000$ images), strict 3-fold Leave-One-Generator-Out (\texttt{E3} LOGO), 13 fixed distortions (\texttt{E4}), and external cross-dataset benchmarks (\texttt{Kaggle 140k}, \texttt{OpenFake}) demonstrates strong complementary gains. The metadata audit reveals that raw metadata alone separates real vs.\ fake with $1.0000$ ROC-AUC (\texttt{LightGBM}). In-domain, \texttt{E9-b} (\texttt{CLIP + YCbCr DCT + Gate}) achieves $0.9980 \pm 0.0001$ ROC-AUC ($2.12\%$ EER), reducing EER by $46.5\%$ vs.\ \texttt{EfficientNet-B0} ($3.96\%$) and $16.5\%$ vs.\ static \texttt{Dual-Branch} ($2.54\%$). Under 3-fold LOGO, \texttt{E9-b} ranks \#1 on all $3/3$ unseen generators (\texttt{inpainting}: $0.9986$, \texttt{insight}: $0.9791$, \texttt{text2img}: $0.9863$, $p=0.001$). Under 13 distortions, \texttt{E9-full} maintains $\ge 0.9700$ ROC-AUC across all $13/13$ conditions, while zero-shot \texttt{E9-b} reaches $0.7880$ ROC-AUC with $1.71\%$ Real-vs-Real FPR on \texttt{Kaggle 140k}.
+
+\textbf{Target Audience \& Utility:} This work is directly useful to media forensics researchers, trust-and-safety engineers, and computer vision practitioners building generalizable synthetic-media detectors. It provides a reproducible, leakage-free benchmark, honest falsification of gating and debiasing assumptions, and a self-contained FastAPI forensic workbench (\texttt{app.py}) for live Grad-CAM, 2D DCT, and distortion stress-testing.
+
+\clearpage
+
+% ==============================================================================
+% SECTION 2: INTRODUCTION
+% ==============================================================================
+\section*{Section 2: Introduction}
+\addcontentsline{toc}{section}{Section 2: Introduction}
+
+Detecting AI-generated and manipulated face imagery in real-world settings requires robustness across three orthogonal axes: unseen generative models, post-processing degradations (compression, blurring, noise, resizing), and cross-dataset distribution shifts. Spatial convolutional networks trained end-to-end on clean benchmarks often memorize dataset-specific shortcuts or high-frequency textures, collapsing when deployed on external platforms.
+
+To address these challenges without prohibitive parameter overhead, this project builds an end-to-end, reproducible forensic pipeline (\texttt{E0}--\texttt{E9}) culminating in a Spectrum-Gated Frozen \texttt{CLIP ViT-L/14} + YCbCr 2D DCT Hybrid and an interactive FastAPI web workbench (\texttt{app.py}). By pairing frozen foundation-model semantics with chroma-aware frequency analysis, the system achieves high accuracy while remaining transparent and auditable.
+
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[
+    node distance=0.8cm and 0.95cm,
+    box/.style={draw, rounded corners, minimum width=2.6cm, minimum height=0.95cm, align=center, font=\small, fill=blue!6},
+    sensor/.style={draw, rounded corners, minimum width=2.5cm, minimum height=0.95cm, align=center, font=\small, fill=green!8},
+    plant/.style={draw, rounded corners, minimum width=2.6cm, minimum height=0.95cm, align=center, font=\small, fill=orange!10},
+    arrow/.style={-{Stealth[length=2.3mm]}, thick}
+]
+
+% Left: Input & Preprocessing
+\node[sensor] (input) {Face Image\\(YuNet Crop\\$224\times224$ PNG)};
+
+% Middle: Dual Streams
+\node[box, right=of input, yshift=0.95cm] (clip) {Frozen CLIP\\ViT-L/14\\($768 \to 256$ dim)};
+\node[box, right=of input, yshift=-0.95cm] (dct) {YCbCr 2D DCT\\4-Block CNN\\($256$-dim + $12$-dim)};
+
+% Right: Gate & Fusion
+\node[box, right=of clip, yshift=-0.95cm] (gate) {Spectrum Gate\\$\alpha(x) \in (0, 1)$\\Gated Fusion};
+
+% Bottom Right: Output & Workbench
+\node[plant, below=of gate] (head) {MLP Classifier\\+ Aux Heads\\(Calibrated Prob.)};
+\node[plant, left=of head] (ui) {FastAPI Workbench\\Grad-CAM, 2D DCT,\\Stress-Tests};
+
+% Arrows
+\draw[arrow] (input) |- (clip);
+\draw[arrow] (input) |- (dct);
+\draw[arrow] (clip) -| (gate);
+\draw[arrow] (dct) -| (gate);
+\draw[arrow] (gate) -- (head);
+\draw[arrow] (head) -- (ui);
+
+\end{tikzpicture}
+\caption{End-to-end architecture of the Spectrum-Gated CLIP + YCbCr 2D DCT Hybrid (\texttt{E9}).}
+\end{figure}
+
+\textbf{System Walkthrough:}
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{Data Audit \& Leakage-Free Preprocessing:} Raw \texttt{OpenRL/DeepFakeFace} ($120\text{k}$ images) is audited for metadata shortcuts (\texttt{E0}), partitioned with zero \texttt{source\_id} overlap ($70/15/15$), and cropped with YuNet ($1.3\times$ margin) into $224 \times 224$ lossless PNGs.
+    \item \textbf{Dual-Stream Feature Extraction:} Frozen \texttt{CLIP ViT-L/14} extracts $768$-dim $L_2$-normalized semantic embeddings, while a trainable 3-channel YCbCr orthonormal 2D DCT encoder extracts $256$-dim position-preserving frequency features and 12 radial band-energy descriptors.
+    \item \textbf{Spectrum-Gated Fusion \& Debiasing:} A lightweight MLP gate $\alpha(x)$ blends semantic and frequency embeddings, trained with auxiliary supervision and optional forensic debiasing (\texttt{ToGray} $p=0.10$ + distortion augmentations).
+    \item \textbf{Evaluation \& Local Workbench:} Models are benchmarked across 3-fold LOGO, 13 distortions, and \texttt{Kaggle 140k}/\texttt{OpenFake}, and served via a 4-tab FastAPI forensic UI (\texttt{app.py}).
+\end{enumerate}
+
+\clearpage
+
+% ==============================================================================
+% SECTION 3: LITERATURE REVIEW AND BACKGROUND STUDY
+% ==============================================================================
+\section*{Section 3: Literature Review and Background Study}
+\addcontentsline{toc}{section}{Section 3: Literature Review and Background Study}
+
+\textbf{Spatial CNNs for Deepfake Detection:}
+Early deepfake detectors fine-tuned ImageNet-pretrained convolutional backbones such as \texttt{ResNet-50} and \texttt{EfficientNet-B0} directly on cropped face images. While these spatial models capture local blending boundaries and skin-texture anomalies with high in-domain ROC-AUC ($>0.99$), they readily overfit to generator-specific artifacts and suffer severe performance collapse when evaluated on unseen synthesis pipelines or compressed imagery.
+
+\textbf{Frequency-Domain and 2D DCT Forensics:}
+Generative adversarial networks and diffusion models exhibit characteristic spectral distortions—such as checkerboard upsampling peaks and high-frequency energy mismatches—in the 2D Discrete Cosine Transform (DCT) domain. Position-preserving 2D DCT encoders retain spatial-frequency locality via strided convolutions and $4 \times 4$ adaptive pooling. However, single-channel luminance DCT networks are highly sensitive to additive Gaussian noise and low-pass blurring, which rapidly corrupt high-frequency coefficients.
+
+\textbf{Frozen Vision-Language Representations (UnivFD):}
+Ojha et al.\ (CVPR 2023) demonstrated that a simple linear probe trained on frozen \texttt{CLIP ViT-L/14} embeddings generalizes effectively across unseen generative models without overfitting to low-level pixel artifacts. Because CLIP is pretrained on large-scale web image-text pairs, its semantic feature space remains resilient to moderate noise and blur, though it under-utilizes fine-grained chroma and spectral cues that distinguish subtle face edits.
+
+\textbf{Forensic Shortcuts and Dataset Confounders:}
+Recent forensic audits highlight that public deepfake datasets frequently contain trivial metadata or preprocessing shortcuts—such as uniform resolutions for synthetic images versus variable web resolutions, or color-mode imbalances—that allow classifiers to achieve near-perfect accuracy without learning genuine manipulation traces. Strict group-isolated splitting and metadata baseline audits are essential to prevent inflated claims.
+
+\textbf{Hybrid Fusion and Visual Explainability:}
+Combining semantic foundation-model embeddings with frequency-domain CNNs offers complementary strengths across clean, distorted, and cross-generator regimes. Pairing these architectures with spatial Grad-CAM overlays and mean 2D log-magnitude YCbCr DCT spectral visualizations enables researchers to verify whether predictions rely on facial manipulation regions and genuine chroma-band anomalies.
+
+\clearpage
+
+% ==============================================================================
+% SECTION 4: PROBLEM DEFINITION AND RELEVANCE
+% ==============================================================================
+\section*{Section 4: Problem Definition and Relevance}
+\addcontentsline{toc}{section}{Section 4: Problem Definition and Relevance}
+
+\textbf{Problem Statement:}
+Given a YuNet-cropped RGB face image $I \in \mathbb{R}^{3 \times 224 \times 224}$ ($1.3\times$ bounding-box margin), the objective is to classify the image as authentic (\texttt{wiki}) or synthetic (\texttt{inpainting}, \texttt{insight}, \texttt{text2img}) while satisfying four strict requirements:
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{Zero Shortcut \& Split Leakage:} Prevent \texttt{source\_id} overlap across train/validation/test splits and expose dataset metadata shortcuts (\texttt{orig\_w}, \texttt{orig\_h}, \texttt{file\_size}, \texttt{file\_format}) via \texttt{E0};
+    \item \textbf{Unseen-Generator Generalization:} Maintain high detection accuracy under strict 3-fold Leave-One-Generator-Out (\texttt{E3} LOGO) evaluation with seen-only validation thresholds ($\tau_{\text{val}}$);
+    \item \textbf{Post-Processing Robustness:} Retain $\ge 0.97$ ROC-AUC across 13 standardized distortions spanning JPEG compression ($q \in \{90, 70, 50, 30\}$), resizing ($0.75\times\text{--}0.25\times$), Gaussian blur ($\sigma \in \{0.5, 1.0, 2.0\}$), and Gaussian noise ($\sigma \in \{0.01, 0.03, 0.05\}$);
+    \item \textbf{Low Cross-Dataset False Positives:} Minimize Real-vs-Real False Positive Rate (FPR) on external benchmarks (\texttt{Kaggle 140k} StyleGAN and \texttt{OpenFake}).
+\end{enumerate}
+
+\textbf{Why Existing Approaches Fall Short:}
+In our baseline experiments, pure spatial CNNs (\texttt{EfficientNet-B0}) and static grayscale-DCT hybrids (\texttt{Dual-Branch}) achieve $0.9935\text{--}0.9969$ in-domain ROC-AUC, yet collapse below $0.48$ ROC-AUC on \texttt{Kaggle 140k} and drop to random chance ($0.4945\text{--}0.5049$ AUC) under $\sigma=0.05$ Gaussian noise. Conversely, a frozen \texttt{CLIP ViT-L/14} linear probe resists noise ($0.9249$ AUC) but incurs a $19.04\%$ Real-vs-Real FPR on \texttt{Kaggle 140k}.
+
+\textbf{Relevance:}
+This problem is critical to both academic media forensics and practical trust-and-safety systems:
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Media Integrity:} Automated detection of face-swaps, inpainting, and text-to-image synthesis protects against identity fraud and disinformation.
+    \item \textbf{Parameter Efficiency:} Training only $\sim 1.2\text{M}$ parameters atop frozen \texttt{CLIP ViT-L/14} enables fast convergence and CPU-accessible local forensic inference.
+    \item \textbf{Scientific Rigor:} Explicitly falsifying our own gating and debiasing hypotheses prevents overclaiming on modern commercial generators (\texttt{OpenFake}).
+\end{itemize}
+
+\clearpage
+
+% ==============================================================================
+% SECTION 5: DESIGN METHODOLOGY AND TOOLS
+% ==============================================================================
+\section*{Section 5: Design Methodology and Tools}
+\addcontentsline{toc}{section}{Section 5: Design Methodology and Tools}
+
+The study was executed as a reproducible empirical pipeline (\texttt{E0}--\texttt{E9}) governed by a master configuration (\texttt{configs/track\_a.yaml}), persisting all checkpoints (\texttt{.pt}), raw predictions (\texttt{.npz}), and metrics (\texttt{metrics.csv}).
+
+\textbf{1. Data Pipeline \& Leakage Prevention (\texttt{src/data/}):}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Metadata Shortcut Audit (\texttt{eda\_e0.py}):} Audits raw \texttt{OpenRL/DeepFakeFace} ($30\text{k}$ \texttt{wiki} reals, $90\text{k}$ fakes across \texttt{inpainting}, \texttt{insight}, \texttt{text2img}) using 5-fold \texttt{LightGBM} and Logistic Regression on image dimensions, file size, and format.
+    \item \textbf{Zero-Leakage Splits (\texttt{splits.py}, \texttt{logo.py}):} Constructs group-isolated $70/15/15$ train/val/test splits ($84\text{k}/18\text{k}/18\text{k}$) by \texttt{source\_id}, alongside strict 3-fold LOGO splits where validation thresholds ($\tau_{\text{val}}$) are computed exclusively on seen generators.
+    \item \textbf{Preprocessing \& Distortions (\texttt{preprocess.py}, \texttt{distortions.py}):} Standardizes faces via YuNet ($1.3\times$ margin, $224\times224$ PNG) and defines a deterministic 13-condition post-processing grid for \texttt{E4}/\texttt{E5}/\texttt{E9}.
+\end{itemize}
+
+\textbf{2. Training, Statistical Evaluation \& Workbench (\texttt{src/train/}, \texttt{src/eval/}, \texttt{app.py}):}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Unified Engine (\texttt{engine.py}):} Uses hardware-native AMP (\texttt{bfloat16}/\texttt{float16}), a single imbalance control (\texttt{pos\_weight} XOR \texttt{WeightedRandomSampler}), \texttt{AdamW} with cosine annealing, and early stopping on validation ROC-AUC.
+    \item \textbf{Statistics \& Workbench (\texttt{stats\_tests.py}, \texttt{app.py}):} Computes $1{,}000$-sample paired bootstrap CIs and exact McNemar tests, and deploys a 4-tab FastAPI forensic workbench (\texttt{Inspect}, \texttt{Benchmarks}, \texttt{Figures}, \texttt{Methodology}).
+\end{itemize}
+
+\textbf{3. Software \& Hardware Toolstack:}
+\begin{table}[h!]
+\centering
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Category} & \textbf{Tools \& Libraries Used} \\
+\midrule
+Core Language \& Config & Python 3.11+, PyYAML, \texttt{numpy}, \texttt{pandas}, \texttt{scipy} \\
+Deep Learning & PyTorch, Torchvision (AMP), \texttt{timm}, \texttt{open\_clip\_torch} (\texttt{CLIP ViT-L/14}) \\
+Vision \& Augmentation & OpenCV (\texttt{cv2}, YuNet face detector), \texttt{albumentations}, \texttt{Pillow} \\
+Classical ML \& Stats & \texttt{scikit-learn}, \texttt{lightgbm}, paired bootstrap \& exact McNemar tests \\
+Explainability \& Web UI & \texttt{grad-cam}, FastAPI, \texttt{uvicorn}, HTML/CSS/JS frontend (\texttt{web/}), \texttt{matplotlib} \\
+Testing \& Verification & \texttt{pytest} suite (split isolation, LOGO, normalizations, model shapes) \\
+\bottomrule
+\end{tabular}
+\caption{Software and evaluation toolstack used in the deepfake detection study.}
+\end{table}
+
+\clearpage
+
+% ==============================================================================
+% SECTION 6: MODEL IMPLEMENTATION AND TECHNICAL ACCURACY
+% ==============================================================================
+\section*{Section 6: Model Implementation and Technical Accuracy}
+\addcontentsline{toc}{section}{Section 6: Model Implementation and Technical Accuracy}
+
+\textbf{1. Baseline and Dual-Branch Architectures (\texttt{src/models/}):}
+We evaluate four reference detectors: (i) a balanced \texttt{LogisticRegression} linear probe on $768$-dim $L_2$-normalized embeddings from frozen \texttt{CLIP ViT-L/14} (\texttt{openai}); (ii) \texttt{EfficientNet-B0} and \texttt{ResNet-50} spatial CNNs (\texttt{timm}); and (iii) \texttt{DualBranchDCTDetector} ($\sim 4.9\text{M}$ params), which concatenates \texttt{EfficientNet-B0} features ($1280$-dim) with a 1-channel grayscale orthonormal 2D DCT branch ($256$-dim, $4\times 4$ adaptive pooling) and trains with auxiliary heads ($\lambda_{\text{aux}} = 0.2$).
+
+\textbf{2. Spectrum-Gated CLIP + YCbCr 2D DCT Hybrid (\texttt{spectrum\_gated\_hybrid.py}):}
+Given frozen $L_2$-normalized \texttt{CLIP ViT-L/14} embeddings $e_{\text{clip}} \in \mathbb{R}^{768}$ and un-normalized $[0,1]$ RGB images $x_{\text{rgb}}$, the frequency stream converts $x_{\text{rgb}}$ to ITU-R BT.601 YCbCr $X \in [0,1]^{3\times 224\times 224}$ and applies the exact orthonormal 2D DCT-II transform $Y_c = C X_c C^\top$ per channel in \texttt{float32}. From $\log(|Y_c| + 10^{-6})$, it computes per-sample $z$-scored spectra for a 4-block strided CNN ($f_{\text{freq}} \in \mathbb{R}^{256}$) and a 12-dim radial band-energy descriptor $s(x)$ (low, mid, high, and high$-$low energy across Y, Cb, Cr). A 2-layer MLP gate $\alpha(x) = \sigma(W_2\,\text{GELU}(W_1\,\text{LN}(s(x)))) \in (0, 1)$ blends the projected CLIP and DCT representations:
+\begin{equation*}
+    f_{\text{fused}} = (1 - \alpha(x))\,f_{\text{clip}} + \alpha(x)\,f_{\text{freq}}, \qquad
+    \mathcal{L} = \mathcal{L}_{\text{BCE}}(z_{\text{main}}, y) + 0.2\,\mathcal{L}_{\text{BCE}}(z_{\text{clip}}, y) + 0.2\,\mathcal{L}_{\text{BCE}}(z_{\text{freq}}, y)
+\end{equation*}
+Three variants are trained for 8 epochs (\texttt{AdamW}, $\text{lr}=3\times 10^{-4}$, cosine schedule, $\sim 1.2\text{M}$ trainable params): \texttt{e9\_a} (grayscale DCT, static concat), \texttt{e9\_b} (YCbCr DCT + gate $\alpha(x)$), and \texttt{e9\_full} (\texttt{e9\_b} + forensic debiasing: \texttt{ToGray} $p=0.10$ and JPEG/blur/noise/downscale augmentations).
+
+\textbf{3. Technical Accuracy on Held-Out In-Domain Test Set ($N = 18{,}000$ images):}
+\begin{table}[h!]
+\centering
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model} & \textbf{Seeds} & \textbf{ROC-AUC} & \textbf{EER [\%]} & \textbf{Acc@$\tau_{\text{val}}$ [\%]} \\
+\midrule
+Frozen CLIP ViT-L/14 Probe & 1 (42) & $0.9917$ & $4.53$ & $95.46$ \\
+EfficientNet-B0 & 3 (42--44) & $0.9935 \pm 0.0003$ & $3.96 \pm 0.17$ & $95.84 \pm 0.46$ \\
+ResNet-50 & 1 (42) & $0.9959$ & $3.00$ & $96.83$ \\
+Dual-Branch CNN (EffNet + Gray DCT) & 3 (42--44) & $0.9969 \pm 0.0001$ & $2.54 \pm 0.04$ & $97.12 \pm 0.01$ \\
+\textbf{Hybrid Clean (\texttt{e9\_b})} & \textbf{3 (42--44)} & $\mathbf{0.9980 \pm 0.0001}$ & $\mathbf{2.12 \pm 0.03}$ & $\mathbf{97.85 \pm 0.10}$ \\
+Hybrid Robust (\texttt{e9\_full}) & 3 (42--44) & $0.9945 \pm 0.0002$ & $3.46 \pm 0.12$ & $96.46 \pm 0.33$ \\
+\bottomrule
+\end{tabular}
+\caption{In-domain clean test-set accuracy on \texttt{OpenRL/DeepFakeFace} (zero \texttt{source\_id} overlap).}
+\end{table}
+
+\clearpage
+
+% ==============================================================================
+% SECTION 7: INNOVATION AND DEPTH
+% ==============================================================================
+\section*{Section 7: Innovation and Depth}
+\addcontentsline{toc}{section}{Section 7: Innovation and Depth}
+
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{Forensic Metadata Shortcut Discovery (\texttt{E0}):}
+    Before training any neural network, our \texttt{E0} audit demonstrated that raw metadata (\texttt{orig\_w}, \texttt{orig\_h}, \texttt{file\_size}, \texttt{file\_format}) separates real from synthetic images with $1.0000$ ROC-AUC (\texttt{LightGBM}) and $0.9733$ ROC-AUC (\texttt{LogReg}). All $90{,}000$ fakes are fixed $512 \times 512$ RGB JPEGs, whereas web \texttt{wiki} reals vary in resolution and $9.5\%$ ($2{,}840 / 30{,}000$) are grayscale (\texttt{L}) versus $0\%$ of fakes—motivating YuNet cropping, PNG normalization, and \texttt{ToGray} debiasing.
+
+    \item \textbf{Chroma Spectral Fingerprint Discovery (\texttt{E8}):}
+    Mean 2D log-magnitude YCbCr DCT spectra ($2{,}000$ test images) revealed opposite luminance (\texttt{Y}) signatures across generators (\texttt{insight} high-frequency smoothing vs.\ \texttt{text2img} high-frequency excess) alongside a consistent $+1.0$ log-magnitude chroma (\texttt{Cb}/\texttt{Cr}) energy surge across all three fake generators. This directly explains why 3-channel YCbCr DCT (\texttt{e9\_b}) outperforms grayscale DCT (\texttt{e9\_a}).
+
+    \item \textbf{Spectrum-Aware Per-Sample Gating ($\alpha(x)$):}
+    Rather than static feature concatenation, \texttt{E9} computes a radial band-energy descriptor $s(x) \in \mathbb{R}^{12}$ prior to per-sample $z$-scoring and predicts a learned mixing weight:
+    \begin{equation*}
+        \alpha(x) = \sigma\!\left(W_2\,\text{GELU}(W_1\,\text{LN}(s(x)))\right), \qquad f_{\text{fused}} = (1 - \alpha(x))\,f_{\text{clip}} + \alpha(x)\,f_{\text{freq}}
+    \end{equation*}
+    With only $\sim 1.2\text{M}$ trainable parameters, \texttt{e9\_b} cuts in-domain EER by $46.5\%$ vs.\ \texttt{EfficientNet-B0}.
+
+    \item \textbf{Falsifiable Hypothesis Testing \& Scientific Honesty:}
+    We explicitly tested and falsified two intuitive claims: $\alpha(x)$ remains non-collapsed ($0.235\text{--}0.257$ in \texttt{e9\_full}) as a stable learned mixing weight rather than shifting toward zero under noise, and forensic debiasing (\texttt{e9\_full}) increases Real-vs-Real FPR on \texttt{Kaggle 140k} ($11.49\%$ vs.\ $1.71\%$ for \texttt{e9\_b}) while improving distortion robustness.
+
+    \item \textbf{Self-Contained Forensic Workbench (\texttt{app.py}):}
+    A local 4-tab FastAPI application provides calibrated Real/Fake inference, live distortion stress-testing, Grad-CAM spatial overlays, 2D DCT spectra, and verified benchmark/figure inspection.
+\end{enumerate}
+
+\clearpage
+
+% ==============================================================================
+% SECTION 8: RESULT ANALYSIS AND PERFORMANCE EVALUATION
+% ==============================================================================
+\section*{Section 8: Result Analysis and Performance Evaluation}
+\addcontentsline{toc}{section}{Section 8: Result Analysis and Performance Evaluation}
+
+Generalization and robustness were evaluated across strict 3-fold LOGO (\texttt{E3}), 13 post-processing distortions (\texttt{E4}/\texttt{E5}/\texttt{E9}), and external cross-dataset benchmarks (\texttt{E6}), backed by $1{,}000$-sample paired bootstrap and exact McNemar significance tests. Table~\ref{tab:cross_eval} summarizes unseen-generator, distortion, and cross-dataset results.
+
+\begin{table}[h!]
+\centering
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Model} & \textbf{LOGO Inpaint} & \textbf{LOGO Insight} & \textbf{LOGO Text2Img} & \textbf{Noise $\sigma{=}0.05$} & \textbf{Kaggle 140k (FPR)} \\
+\midrule
+EfficientNet-B0 & $0.9707$ & $0.8470$ & $0.9534$ & $0.4945$ & $0.4105$ ($16.02\%$) \\
+Dual-Branch CNN & $0.9865$ & $0.8773$ & $0.9769$ & $0.5049$ & $0.3942$ ($9.66\%$) \\
+Frozen CLIP Probe & $0.9962$ & $0.9657$ & $0.9529$ & $0.9249$ & $0.7338$ ($19.04\%$) \\
+\textbf{Hybrid Clean (\texttt{e9\_b})} & $\mathbf{0.9986}$ & $\mathbf{0.9791}$ & $\mathbf{0.9863}$ & $0.8907$ & $\mathbf{0.7880}$ ($\mathbf{1.71\%}$) \\
+\textbf{Hybrid Robust (\texttt{e9\_full})} & $0.9951$ & $0.9668$ & $0.9675$ & $\mathbf{0.9756}$ & $0.6500$ ($11.49\%$) \\
+\bottomrule
+\end{tabular}
+\caption{Unseen-generator 3-fold LOGO (\texttt{E3}), Gaussian noise (\texttt{E4}), and \texttt{Kaggle 140k} (\texttt{E6}) ROC-AUC.}
+\label{tab:cross_eval}
+\end{table}
+
+\textbf{Key Findings:}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Unseen-Generator Generalization (\texttt{E3}):} \texttt{e9\_b} ranks \#1 on all $3/3$ held-out LOGO folds (\texttt{inpainting}: $0.9986$, \texttt{insight}: $0.9791$, \texttt{text2img}: $0.9863$), outperforming \texttt{EfficientNet-B0}, \texttt{Dual-Branch}, and \texttt{Frozen CLIP} on every fold (paired bootstrap $p = 0.001$).
+    \item \textbf{Frequency vs.\ Semantic Crossover (\texttt{E4}/\texttt{E5}/\texttt{E9}):} Clean-trained CNNs collapse to random chance under $\sigma = 0.05$ Gaussian noise ($0.4945\text{--}0.5049$ AUC), whereas \texttt{e9\_full} maintains $\ge 0.9700$ ROC-AUC across all $13/13$ distortions (\texttt{jpeg\_q30}: $0.9700$, \texttt{resize\_0.25}: $0.9733$, \texttt{blur\_s2.0}: $0.9756$, \texttt{noise\_s0.05}: $0.9756$).
+    \item \textbf{Cross-Dataset & Real-vs-Real FPR (\texttt{E6}):} Pure CNNs collapse below $0.48$ AUC on \texttt{Kaggle 140k} (StyleGAN), while \texttt{e9\_b} reaches $0.7880$ ROC-AUC with $1.71\%$ Real-vs-Real FPR ($+0.0542$ over \texttt{CLIP}, $p = 0.001$). On \texttt{OpenFake}, all models remain near chance ($0.487\text{--}0.579$ AUC), reflecting modern generator domain shift and $94.88\%$ real-face filtering bias.
+    \item \textbf{Ablations & Live Verification (\texttt{E7}/\texttt{E8}):} On the $50\text{k}$ ablation subset, \texttt{freq\_only} ($0.8136$) and \texttt{spatial\_only} ($0.9802$) combine to $0.9937$ AUC with auxiliary heads; live workbench testing achieved $8/8$ accurate calibrated verdicts.
+\end{itemize}
+
+\clearpage
+
+% ==============================================================================
+% SECTION 9: CONCLUSION AND FUTURE SCOPE
+% ==============================================================================
+\section*{Section 9: Conclusion and Future Scope}
+\addcontentsline{toc}{section}{Section 9: Conclusion and Future Scope}
+
+\textbf{Conclusion:}
+This project delivers a leakage-free empirical study and local forensic workbench for deepfake face detection. By exposing metadata shortcuts (\texttt{E0}), uncovering consistent \texttt{Cb}/\texttt{Cr} chroma spectral fingerprints (\texttt{E8}), and fusing frozen \texttt{CLIP ViT-L/14} embeddings with a position-preserving YCbCr 2D DCT encoder via a lightweight spectrum gate (\texttt{E9}, $\sim 1.2\text{M}$ trainable parameters), the proposed hybrid achieves $0.9980$ in-domain ROC-AUC, \#1 ranking across all 3 unseen-generator LOGO folds, $\ge 0.9700$ ROC-AUC across 13 distortions (\texttt{e9\_full}), and $0.7880$ zero-shot ROC-AUC on \texttt{Kaggle 140k} (\texttt{e9\_b}). Equally important, honest falsification of dynamic gating and debiasing assumptions establishes clear operational boundaries for real-world deployment.
+
+\textbf{Future Scope:}
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{Modern Commercial Generator Adaptation:} Train and benchmark on diverse 2024--2026 diffusion and video-synthesis datasets (\texttt{OpenFake} full distribution) to overcome the near-chance ($0.547\text{--}0.579$ AUC) open-world ceiling.
+    \item \textbf{Entropy-Regularized Dynamic Gating:} Introduce explicit distortion-aware or entropy regularization on $\alpha(x)$ so the gate actively shifts weight toward semantic representations under severe noise or recompression.
+    \item \textbf{Multi-Seed LOGO \& Native-Resolution Ablations:} Extend single-seed (\texttt{42}) \texttt{E3} LOGO and \texttt{e9\_full} distortion evaluations to multi-seed runs and include native-resolution center-crop ablations without bicubic resizing.
+    \item \textbf{Temporal Video Forensics:} Extend the frame-level CLIP + YCbCr DCT architecture with lightweight temporal attention across consecutive video frames to detect inter-frame flicker and identity drift.
+\end{enumerate}
+
+\end{document}

@@ -37,6 +37,8 @@
   box-sizing: border-box;
 }
 
+[hidden] { display: none !important; }
+
 html, body {
   margin: 0;
   padding: 0;
@@ -294,6 +296,7 @@ code {
 
 /* Dropzone */
 .dropzone {
+  position: relative;
   border: 1.5px dashed var(--border-strong);
   border-radius: var(--radius);
   background: var(--bg);
@@ -304,6 +307,33 @@ code {
   cursor: pointer;
   overflow: hidden;
   transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.dropzone:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.dropzone.dragover {
+  border-color: var(--accent);
+  background: linear-gradient(125deg, #dbeafe, #e0f2fe, #e0e7ff, #dbeafe);
+  background-size: 250% 250%;
+  box-shadow: inset 0 0 0 2px var(--accent-border);
+  animation: upload-shimmer 2s ease infinite;
+}
+
+.dropzone.dragover .upload-badge { transform: translateY(-5px) scale(1.12); }
+.dropzone.has-file::after {
+  content: "Drop or click to replace";
+  position: absolute;
+  bottom: 9px;
+  right: 9px;
+  padding: 4px 9px;
+  border-radius: 20px;
+  background: rgba(15, 23, 42, .8);
+  color: white;
+  font-size: 11px;
+  pointer-events: none;
 }
 
 .dropzone:hover, .dropzone.dragover {
@@ -317,6 +347,7 @@ code {
 }
 
 .upload-badge {
+  transition: transform .25s cubic-bezier(.2,.8,.2,1);
   width: 42px;
   height: 42px;
   border-radius: 10px;
@@ -329,6 +360,8 @@ code {
   margin-bottom: 10px;
   box-shadow: var(--shadow-card);
 }
+
+.dropzone:hover .upload-badge { transform: translateY(-3px); }
 
 .drop-title {
   margin: 0 0 4px;
@@ -1103,4 +1136,52 @@ code {
   .topbar { height: auto; padding: 10px 16px; flex-wrap: wrap; }
   .nav-tabs { height: 36px; }
   .ts-sep { display: none; }
+}
+
+/* Studio motion and color */
+body {
+  background-image: radial-gradient(ellipse at 8% 0%, rgba(99, 102, 241, .12), transparent 38%),
+    radial-gradient(ellipse at 95% 12%, rgba(13, 148, 136, .10), transparent 34%),
+    radial-gradient(#d5dce6 1px, transparent 1px);
+  background-size: auto, auto, 24px 24px;
+  min-height: 100vh;
+}
+
+.brand-logo, .primary-btn:not(:disabled) {
+  background: linear-gradient(135deg, #2563eb, #4f46e5);
+}
+.panel, .kpi-card, .fig-card { border-radius: 14px; }
+.view.active { animation: studio-enter .35s ease both; }
+.results-body:not([hidden]), .preview-img:not([hidden]) { animation: studio-enter .35s ease both; }
+.primary-btn:hover:not(:disabled), .secondary-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 14px rgba(37, 99, 235, .18);
+}
+.primary-btn:active:not(:disabled), .secondary-btn:active:not(:disabled) { transform: translateY(0); }
+.empty-visual {
+  background: linear-gradient(135deg, #dbeafe, #e0e7ff);
+  box-shadow: 0 0 0 7px rgba(99, 102, 241, .06);
+  animation: gentle-float 3.5s ease-in-out infinite;
+}
+.fig-card, .kpi-card { transition: transform .22s ease, box-shadow .22s ease; }
+.fig-card:hover, .kpi-card:hover { transform: translateY(-3px); box-shadow: 0 8px 22px rgba(30, 64, 175, .10); }
+@keyframes studio-enter {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes gentle-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+@keyframes upload-shimmer {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
