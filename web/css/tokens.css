@@ -1,48 +1,122 @@
+/* Self-hosted fonts (zero runtime CDN) */
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/static/vendor/fonts/bricolage-grotesque-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/static/vendor/fonts/bricolage-grotesque-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/static/vendor/fonts/bricolage-grotesque-latin-600-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/static/vendor/fonts/bricolage-grotesque-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/static/vendor/fonts/instrument-sans-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/static/vendor/fonts/instrument-sans-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/static/vendor/fonts/instrument-sans-latin-600-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/static/vendor/fonts/instrument-sans-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/static/vendor/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/static/vendor/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/static/vendor/fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
+}
+
 :root {
-  /* Inferno-derived dark forensic palette */
-  --bg: #100C1F;
-  --surface: #1A1530;
-  --surface-raised: #221C3D;
-  --line: #302950;
-  --text: #EFECF8;
+  /* Core palette */
+  --bg: #07050F;
+  --surface: #130F24;
+  --surface-raised: #1B1631;
+  --line: #2D2650;
+  --text: #F3F0FC;
   --muted: #A8A1C4;
+
+  /* Inferno ramp for data and energy */
+  --inf-1: #420A68;
+  --inf-2: #932667;
+  --inf-3: #DD513A;
+  --inf-4: #FCA50A;
+  --inf-5: #FCFFA4;
+
   --signal: #FCA50A;
   --signal-dim: rgba(252, 165, 10, 0.16);
   --spectrum: #932667;
-  --spectrum-glow: rgba(147, 38, 103, 0.34);
   --real: #5AD8C4;
   --real-dim: rgba(90, 216, 196, 0.14);
   --fake: #FF5D6C;
   --fake-dim: rgba(255, 93, 108, 0.14);
 
-  /* Fonts */
+  /* Typography */
   --font-display: "Bricolage Grotesque", system-ui, -apple-system, sans-serif;
   --font-ui: "Instrument Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
 
-  /* Type scale */
   --fs-13: 13px;
   --fs-15: 15px;
   --fs-18: 18px;
   --fs-24: 24px;
   --fs-36: 36px;
-  --fs-64: 64px;
+  --fs-hero: clamp(3rem, 9vw, 9rem);
 
-  /* Motion */
   --ease: cubic-bezier(.2, .8, .2, 1);
-  --dur-micro: 160ms;
-  --dur-layout: 320ms;
-
-  /* Radii & Spacing */
+  --topbar-h: 60px;
   --radius-sm: 4px;
   --radius-md: 6px;
-  --topbar-h: 58px;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --dur-micro: 0ms;
-    --dur-layout: 0ms;
-  }
-}
-

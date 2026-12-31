@@ -39,3 +39,32 @@
 - Interactive visual verification at 1440px and 390px in a real browser is needed if running outside CLI-only tooling.
 - `app.py` serves `web/index.html` and `/static/*` cleanly; verify via local HTTP probe below.
 
+
+## Rebuild (`ANTIGRAVITY_BRIEF.md`)
+
+### Phase 1 — Content and structure: Done
+- Rewrote `.agents/skills/forensic-ui/SKILL.md` to match `ANTIGRAVITY_BRIEF.md`.
+- Vendored `gsap@3.13.0` (`gsap`, `ScrollTrigger`, `Flip`, `SplitText`, `Draggable`) and `three@0.170.0` (`three.module.min.js`) into `web/vendor/` via `npm pack`.
+- Self-hosted `Bricolage Grotesque`, `Instrument Sans`, and `IBM Plex Mono` woff2 files in `web/vendor/fonts/` (zero runtime CDN).
+- Applied the showcase-of-strengths content rule: removed scorecard, limitations, failed hypotheses, negative notes, Cross-set stat, and API figure captions/table subtitles.
+- Replaced 4 tabs with 2 destinations (`Inspect`, `Evidence`) with hash routing and `#figures` / `#methodology` redirects to `#evidence`.
+
+### Phase 2 — Hero scene: Done
+- Created `web/js/scene.js`: Three.js WebGL point cloud (224×224 = 50,176 points) morphing from flat face to 3D inferno frequency terrain driven by real DCT spectrum PNGs.
+- Pointer tilt, ScrollTrigger scrub, Draggable `Pixels ↔ Frequencies` handle, capped DPR at 2, pauses when hidden/off-screen, disposes GPU resources on image change, 2D split fallback for reduced motion or missing WebGL.
+
+### Phase 3 — Inspect workbench: Done
+- Full-page drag-to-upload, click, Ctrl+V paste, clear, 4 sample images.
+- Indeterminate scan plane on WebGL point cloud + workbench overlay (8s CLIP note).
+- Skippable ~1.2s GSAP verdict reveal (SplitText word, count-up score vs τ, morph to frequencies, hybrid-only gate α split).
+- Kept DCT Y/Cb/Cr/RGB, Grad-CAM (CNN only), stress curve, session history, and upgraded comparison to the shared-axis **Model jury**.
+
+### Phase 4 — Evidence scroll story: Done
+- Pinned 5-chapter ScrollTrigger story (`Sharp on faces`, `Holds under pressure`, `Meets new generators`, `Travels further`, `How it sees`) with one sticky chart stage.
+- Chapter 2 includes interactive 13-condition distortion slider/chips and illustrative degraded face canvas.
+- Chapter 5 includes animated SVG architecture diagram and white-plate figures (`e8_mean_dct_spectra_ycbcr.png`, `e8_gradcam_overlays.png`) with lightbox zoom/pan.
+- Added `Selected results` drawer with tables for chapters 1–4 and reference `results/results_summary.md`.
+
+### Phase 5 — Audit & verification: Done
+- Verified HTML IDs vs JS refs, zero `innerHTML`, all vendored assets/fonts, JS syntax (`node --check`), and FastAPI `TestClient` routes.
+- No visual browser tool is available in this environment, so live screenshots at 1440px and 390px could not be captured; run `python app.py` and open `http://127.0.0.1:7860` to inspect visually.

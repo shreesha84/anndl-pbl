@@ -1,5 +1,6 @@
-// Deepfake Forensic Inspector — Main ES module controller.
-// Strictly plain JS, safe textContent rendering, zero invented metrics.
+// Deepfake Forensic Inspector — Rebuild controller (Inspect + Evidence)
+// Uses vendored GSAP (ScrollTrigger, SplitText, Draggable, Flip) and Three.js.
+// Zero runtime CDN, safe textContent rendering, zero invented metrics.
 
 import {
   el,
@@ -17,10 +18,14 @@ import {
   makeVerdictIcon,
   createDemoResult,
 } from "./utils.js";
+import { createFrequencyScene } from "./scene.js";
 import {
+  renderJuryChart,
   renderStressCurve,
-  renderCollapseExplorer,
+  renderInDomainChart,
+  renderPressureAxis,
   renderLogoDotPlot,
+  renderKaggleChart,
   renderMethodologyDiagram,
 } from "./charts.js";
 
@@ -31,31 +36,71 @@ const SAMPLE_DCT_MAP = {
   "/static/samples/sample_fake_text2img.png": "/static/samples/sample_fake_text2img_dct_y.png",
 };
 
+const CHAPTER_META = [
+  { title: "In-domain ROC-AUC", caption: "18,000-image test set" },
+  { title: "Holds under pressure", caption: "13 fixed distortion conditions" },
+  { title: "Unseen generators", caption: "Leave-one-generator-out evaluation" },
+  { title: "Kaggle 140k transfer", caption: "Cross-dataset generalization" },
+  { title: "How it sees", caption: "Dual-branch stream & visual diagnostics" },
+];
+
+const EVIDENCE_TABLES = [
+  { id: "in_domain", label: "In-domain" },
+  { id: "distortions", label: "Distortions" },
+  { id: "e3_logo", label: "Unseen generators" },
+  { id: "cross_dataset", label: "Kaggle 140k" },
+];
+
+const EVIDENCE_FIGURES = [
+  {
+    filename: "e8_mean_dct_spectra_ycbcr.png",
+    title: "Mean YCbCr 2D DCT spectra",
+    caption: "Average log-magnitude frequency spectra across Y, Cb, and Cr channels.",
+  },
+  {
+    filename: "e8_gradcam_overlays.png",
+    title: "Spatial Grad-CAM overlays",
+    caption: "Highlighted facial regions contributing to the CNN branch decision.",
+  },
+];
+
 const state = {
   demo: isDemoMode(),
   models: [],
   distortions: [],
   samples: [],
   benchmarks: null,
-  activeTableId: null,
   file: null,
   fileName: "",
   previewUrl: "",
   activeSampleUrl: "",
   result: null,
-  viewMode: "split", // split | crop | gradcam | dct
-  dctChannel: "y",   // y | cb | cr | rgb
-  revealTimer: null,
-  revealRaf: null,
-  slowTimer: null,
+  viewMode: "split",
+  dctChannel: "y",
+  busy: false,
   history: [],
+  revealTl: null,
+  slowTimer: null,
   lightboxList: [],
   lightboxIdx: 0,
   lightboxReleaseTrap: null,
-  busy: false,
+  heroScene: null,
+  morphVal: 0,
+  evidenceTriggers: [],
+  evidenceReady: false,
+  degradeSourceImg: null,
 };
 
 const $ = (id) => document.getElementById(id);
+const gsapLib = window.gsap || null;
+const ScrollTriggerLib = window.ScrollTrigger || null;
+const SplitTextLib = window.SplitText || null;
+const DraggableLib = window.Draggable || null;
+
+if (gsapLib) {
+  const plugins = [ScrollTriggerLib, SplitTextLib, DraggableLib, window.Flip].filter(Boolean);
+  if (plugins.length) gsapLib.registerPlugin(...plugins);
+}
 
 function setStatus(kind, text) {
   const dot = $("statusDot");
@@ -69,9 +114,7 @@ function setStatus(kind, text) {
 function showSystemBanner(msg) {
   const b = $("systemBanner");
   if (!b) return;
-  clear(b);
-  b.appendChild(el("strong", { text: "Status: " }));
-  b.appendChild(document.createTextNode(msg));
+  setText(b, msg);
   b.hidden = false;
 }
 
@@ -95,63 +138,133 @@ function clearError() {
 }
 
 // ============================================================================
-// Navigation with View Transitions fallback
+// Hash Routing (two destinations: inspect | evidence; redirect old hashes)
 // ============================================================================
-function switchTab(tabId) {
-  const doSwitch = () => {
-    document.querySelectorAll(".nav-tab").forEach((btn) => {
-      const active = btn.dataset.tab === tabId;
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-selected", active ? "true" : "false");
+function resolveRoute(rawHash) {
+  const h = String(rawHash || "").replace(/^#/, "").toLowerCase();
+  if (h === "figures" || h === "methodology" || h === "benchmarks" || h === "evidence") {
+    return "evidence";
+  }
+  return "inspect";
+}
+
+function applyRoute(updateHash = false) {
+  const raw = window.location.hash || "#inspect";
+  const dest = resolveRoute(raw);
+  if (updateHash && raw !== `#${dest}` && raw !== "#workbench") {
+    window.history.replaceState(null, "", `#${dest}`);
+  } else if (raw === "#figures" || raw === "#methodology" || raw === "#benchmarks") {
+    window.history.replaceState(null, "", "#evidence");
+  }
+
+  document.querySelectorAll(".nav-link").forEach((a) => {
+    a.classList.toggle("active", a.dataset.dest === dest);
+  });
+  document.querySelectorAll(".dest").forEach((sec) => {
+    sec.classList.toggle("active", sec.id === `dest-${dest}`);
+  });
+
+  if (dest === "evidence") {
+    setupEvidenceScroll();
+    if (ScrollTriggerLib) {
+      requestAnimationFrame(() => ScrollTriggerLib.refresh());
+    }
+  } else if (raw === "#workbench") {
+    requestAnimationFrame(() => {
+      const wb = $("workbench");
+      if (wb) wb.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth" });
     });
-    document.querySelectorAll(".view").forEach((sec) => {
-      sec.classList.toggle("active", sec.id === `view-${tabId}`);
-    });
-  };
-  if (document.startViewTransition && !prefersReducedMotion()) {
-    document.startViewTransition(doSwitch);
+  }
+}
+
+// ============================================================================
+// Hero WebGL Point-Cloud Scene + Morph Handle + 2D Fallback
+// ============================================================================
+function setMorphUI(val) {
+  const clamped = Math.max(0, Math.min(1, Number(val) || 0));
+  state.morphVal = clamped;
+  const pct = clamped * 100;
+
+  const fill = $("morphRailFill");
+  const handle = $("morphHandle");
+  const range = $("morphRange");
+  if (fill) fill.style.width = `${pct}%`;
+  if (handle) handle.style.left = `${pct}%`;
+  if (range && Math.abs(Number(range.value) - pct) > 0.5) range.value = String(Math.round(pct));
+
+  if (state.heroScene && state.heroScene.supported) {
+    state.heroScene.setMorph(clamped);
   } else {
-    doSwitch();
+    const over = $("fallbackOver");
+    const line = $("fallbackLine");
+    if (over) over.style.clipPath = `inset(0 0 0 ${100 - pct}%)`;
+    if (line) line.style.left = `${100 - pct}%`;
+  }
+}
+
+function initHeroScene() {
+  const wrap = $("heroCanvasWrap");
+  const fallback = $("heroFallback");
+  const reduced = prefersReducedMotion();
+
+  const scene = createFrequencyScene(wrap, { reducedMotion: reduced });
+  state.heroScene = scene;
+
+  if (scene.supported) {
+    fallback.hidden = true;
+    scene.loadPair("/static/samples/sample_real_wiki.png", "/static/samples/sample_real_wiki_dct_y.png").catch(() => {
+      fallback.hidden = false;
+    });
+  } else {
+    fallback.hidden = false;
+  }
+
+  setMorphUI(0);
+
+  const range = $("morphRange");
+  range.addEventListener("input", () => setMorphUI(Number(range.value) / 100));
+
+  // Draggable handle using GSAP Draggable when available
+  const track = $("morphTrack");
+  const handle = $("morphHandle");
+  if (DraggableLib && track && handle) {
+    DraggableLib.create(handle, {
+      type: "x",
+      bounds: track,
+      onDrag() {
+        const w = track.getBoundingClientRect().width || 1;
+        setMorphUI(this.x / w);
+        // Keep CSS left synced cleanly without stacking transform offset
+        if (gsapLib) gsapLib.set(handle, { x: 0 });
+      },
+    });
+  }
+
+  // Scrub morph on scroll when WebGL active and motion allowed
+  if (scene.supported && ScrollTriggerLib && !reduced) {
+    ScrollTriggerLib.create({
+      trigger: "#heroSection",
+      start: "top top",
+      end: "bottom top",
+      scrub: 0.4,
+      onUpdate(self) {
+        if (!state.busy && !state.result) {
+          setMorphUI(self.progress);
+        }
+      },
+    });
   }
 }
 
 // ============================================================================
-// Idle viewer sweep (Signature moment 1)
+// File & Sample loading (drop anywhere, click, paste)
 // ============================================================================
-function updateIdleSweep() {
-  const stage = $("idleStage");
-  if (!stage) return;
-  const shouldPause =
-    document.hidden ||
-    !!state.file ||
-    !!state.result ||
-    prefersReducedMotion();
-  stage.classList.toggle("paused", shouldPause);
-}
-
-// ============================================================================
-// File & Sample loading
-// ============================================================================
-function cancelReveal() {
-  if (state.revealTimer) {
-    clearTimeout(state.revealTimer);
-    state.revealTimer = null;
-  }
-  if (state.revealRaf) {
-    cancelAnimationFrame(state.revealRaf);
-    state.revealRaf = null;
-  }
-}
-
 function setActionButtonsEnabled(enabled) {
-  const analyzeBtn = $("analyzeBtn");
-  const compareBtn = $("compareBtn");
-  const stressBtn = $("stressBtn");
   const hasModels = state.models.length > 0 || state.demo;
   const canRun = enabled && hasModels && !state.busy;
-  if (analyzeBtn) analyzeBtn.disabled = !canRun;
-  if (compareBtn) compareBtn.disabled = !canRun;
-  if (stressBtn) stressBtn.disabled = !canRun;
+  $("analyzeBtn").disabled = !canRun;
+  $("compareBtn").disabled = !canRun;
+  $("stressBtn").disabled = !canRun;
 }
 
 function loadSelectedFile(file, label, sampleUrl = "") {
@@ -173,18 +286,13 @@ function loadSelectedFile(file, label, sampleUrl = "") {
   setText($("metaDetail"), formatBytes(file.size));
   $("clearBtn").hidden = false;
 
-  // Highlight matching sample tile
   document.querySelectorAll(".sample-tile").forEach((t) => {
     t.classList.toggle("selected", Boolean(sampleUrl && t.dataset.url === sampleUrl));
   });
 
-  // Show user's image in viewer, hide idle sweep and verdict until analyzed
-  $("idleStage").hidden = true;
-  $("viewerControls").hidden = true;
-  $("viewerSubbar").hidden = true;
   $("splitCanvas").hidden = true;
-  $("singleCanvas").hidden = false;
   $("blendCanvas").hidden = true;
+  $("singleCanvas").hidden = false;
   const sImg = $("singleImg");
   sImg.src = state.previewUrl;
   sImg.classList.remove("spectrum");
@@ -193,7 +301,17 @@ function loadSelectedFile(file, label, sampleUrl = "") {
   $("verdictBody").hidden = true;
   $("emptyVerdict").hidden = false;
 
-  updateIdleSweep();
+  // Update hero scene if it's a sample with a paired DCT PNG
+  const sampleDct = sampleUrl ? SAMPLE_DCT_MAP[sampleUrl] : null;
+  if (sampleDct) {
+    if (state.heroScene && state.heroScene.supported) {
+      state.heroScene.loadPair(sampleUrl, sampleDct).catch(() => {});
+    } else {
+      $("fallbackFaceImg").src = sampleUrl;
+      $("fallbackSpecImg").src = sampleDct;
+    }
+  }
+
   setActionButtonsEnabled(true);
 }
 
@@ -216,51 +334,49 @@ function clearSelection() {
   document.querySelectorAll(".sample-tile").forEach((t) => t.classList.remove("selected"));
 
   $("singleCanvas").hidden = true;
-  $("splitCanvas").hidden = true;
   $("blendCanvas").hidden = true;
-  $("viewerControls").hidden = true;
-  $("viewerSubbar").hidden = true;
-  $("idleStage").hidden = false;
+  $("splitCanvas").hidden = false;
+  $("splitBaseImg").src = "/static/samples/sample_real_wiki.png";
+  $("splitOverImg").src = "/static/samples/sample_real_wiki_dct_y.png";
+  $("splitOverImg").classList.add("spectrum");
+  setText($("splitTagLeft"), "Face crop");
+  setText($("splitTagRight"), "DCT Y");
+  setSplitPosition(50);
 
   $("verdictBody").hidden = true;
   $("emptyVerdict").hidden = false;
-
-  updateIdleSweep();
   setActionButtonsEnabled(false);
 }
 
 async function selectSample(sample) {
   try {
     setStatus("busy", "Loading sample…");
-    const res = await fetch(sample.url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const blob = await res.blob();
+    const resp = await fetch(sample.url);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
     const file = new File([blob], sample.filename || `${sample.id}.png`, { type: blob.type || "image/png" });
     loadSelectedFile(file, sample.label, sample.url);
     setStatus("ok", "Sample ready");
   } catch (err) {
     setStatus("err", "Load failed");
-    showError(`Could not load sample image: ${err.message}`);
+    showError(`Could not load sample: ${err.message}`);
   }
 }
 
 // ============================================================================
-// Model notes & metadata
+// Model summary (positive facts only — NO note, NO Cross-set stat)
 // ============================================================================
-function updateModelNotes() {
+function updateModelSummary() {
   const sel = $("modelSelect");
-  if (!sel) return;
   const model = state.models.find((m) => m.key === sel.value);
   if (!model) return;
   setText($("modelSummary"), model.summary || "");
   setText($("statClean"), model.clean_auc != null && model.clean_auc !== "" ? String(model.clean_auc) : "--");
   setText($("statNoise"), model.noise_auc != null && model.noise_auc !== "" ? String(model.noise_auc) : "--");
-  setText($("statKaggle"), model.kaggle_auc != null && model.kaggle_auc !== "" ? String(model.kaggle_auc) : "--");
-  setText($("modelNoteText"), model.note || "");
 }
 
 // ============================================================================
-// Viewer layer management (Signature moment 4)
+// Viewer layer controls
 // ============================================================================
 function imgSrcFromB64(b64) {
   if (!b64) return "";
@@ -269,17 +385,11 @@ function imgSrcFromB64(b64) {
 }
 
 function getDctLayer(res) {
-  if (!res) return { src: "", label: "DCT" };
+  if (!res) return { src: "/static/samples/sample_real_wiki_dct_y.png", label: "DCT Y" };
   if (res.demo_dct_url) return { src: res.demo_dct_url, label: "DCT Y" };
-  if (state.dctChannel === "cb" && res.dct_cb_png_b64) {
-    return { src: imgSrcFromB64(res.dct_cb_png_b64), label: "DCT Cb" };
-  }
-  if (state.dctChannel === "cr" && res.dct_cr_png_b64) {
-    return { src: imgSrcFromB64(res.dct_cr_png_b64), label: "DCT Cr" };
-  }
-  if (state.dctChannel === "rgb" && res.dct_png_b64) {
-    return { src: imgSrcFromB64(res.dct_png_b64), label: "DCT RGB" };
-  }
+  if (state.dctChannel === "cb" && res.dct_cb_png_b64) return { src: imgSrcFromB64(res.dct_cb_png_b64), label: "DCT Cb" };
+  if (state.dctChannel === "cr" && res.dct_cr_png_b64) return { src: imgSrcFromB64(res.dct_cr_png_b64), label: "DCT Cr" };
+  if (state.dctChannel === "rgb" && res.dct_png_b64) return { src: imgSrcFromB64(res.dct_png_b64), label: "DCT RGB" };
   return { src: imgSrcFromB64(res.dct_y_png_b64 || res.dct_png_b64), label: "DCT Y" };
 }
 
@@ -289,124 +399,116 @@ function hasGradCam(res) {
 
 function setSplitPosition(pct) {
   const clamped = Math.max(0, Math.min(100, Number(pct)));
-  const ov = $("splitOverlay");
-  const handle = $("splitHandle");
+  $("splitOverlay").style.clipPath = `inset(0 0 0 ${clamped}%)`;
+  $("splitHandle").style.left = `${clamped}%`;
   const range = $("splitRange");
-  if (ov) ov.style.clipPath = `inset(0 0 0 ${clamped}%)`;
-  if (handle) handle.style.left = `${clamped}%`;
-  if (range && Number(range.value) !== clamped) range.value = String(clamped);
+  if (Number(range.value) !== clamped) range.value = String(clamped);
 }
 
 function applyViewerMode(mode) {
   const res = state.result;
-  if (!res) return;
   const gradAvailable = hasGradCam(res);
   if (mode === "gradcam" && !gradAvailable) mode = "dct";
   state.viewMode = mode;
 
   document.querySelectorAll(".vp-btn[data-mode]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.mode === mode);
-    if (btn.dataset.mode === "gradcam") {
-      btn.hidden = !gradAvailable;
-    }
+    if (btn.dataset.mode === "gradcam") btn.hidden = !gradAvailable;
   });
 
-  const cropSrc = res.demo_crop_url || imgSrcFromB64(res.crop_png_b64) || state.previewUrl;
+  const cropSrc = res
+    ? res.demo_crop_url || imgSrcFromB64(res.crop_png_b64) || state.previewUrl
+    : state.previewUrl || "/static/samples/sample_real_wiki.png";
   const dct = getDctLayer(res);
-  const gradSrc = imgSrcFromB64(res.gradcam_png_b64);
-  const gradHeatSrc = imgSrcFromB64(res.gradcam_heat_png_b64);
+  const gradSrc = res ? imgSrcFromB64(res.gradcam_png_b64) : "";
+  const gradHeatSrc = res ? imgSrcFromB64(res.gradcam_heat_png_b64) : "";
 
-  const splitCanvas = $("splitCanvas");
-  const singleCanvas = $("singleCanvas");
-  const blendCanvas = $("blendCanvas");
   const dctCtl = $("dctCtlGroup");
   const gradCtl = $("gradCtlGroup");
-
   dctCtl.hidden = !(mode === "dct" || (mode === "split" && !gradAvailable));
   gradCtl.hidden = !(mode === "gradcam" && gradAvailable);
-  $("viewerSubbar").hidden = dctCtl.hidden && gradCtl.hidden;
 
   if (mode === "split") {
-    splitCanvas.hidden = false;
-    singleCanvas.hidden = true;
-    blendCanvas.hidden = true;
-    const baseImg = $("splitBaseImg");
-    const overImg = $("splitOverImg");
-    baseImg.src = cropSrc;
-    baseImg.classList.remove("spectrum");
+    $("splitCanvas").hidden = false;
+    $("singleCanvas").hidden = true;
+    $("blendCanvas").hidden = true;
+    $("splitBaseImg").src = cropSrc;
+    $("splitBaseImg").classList.remove("spectrum");
     if (gradAvailable) {
-      overImg.src = gradSrc;
-      overImg.classList.remove("spectrum");
+      $("splitOverImg").src = gradSrc;
+      $("splitOverImg").classList.remove("spectrum");
       setText($("splitTagLeft"), "Face crop");
       setText($("splitTagRight"), "Grad-CAM");
     } else {
-      overImg.src = dct.src;
-      overImg.classList.add("spectrum");
+      $("splitOverImg").src = dct.src;
+      $("splitOverImg").classList.add("spectrum");
       setText($("splitTagLeft"), "Face crop");
       setText($("splitTagRight"), dct.label);
     }
   } else if (mode === "crop") {
-    splitCanvas.hidden = true;
-    blendCanvas.hidden = true;
-    singleCanvas.hidden = false;
-    const img = $("singleImg");
-    img.src = cropSrc;
-    img.classList.remove("spectrum");
+    $("splitCanvas").hidden = true;
+    $("blendCanvas").hidden = true;
+    $("singleCanvas").hidden = false;
+    $("singleImg").src = cropSrc;
+    $("singleImg").classList.remove("spectrum");
     setText($("singleTag"), "Aligned crop");
   } else if (mode === "dct") {
-    splitCanvas.hidden = true;
-    blendCanvas.hidden = true;
-    singleCanvas.hidden = false;
-    const img = $("singleImg");
-    img.src = dct.src;
-    img.classList.add("spectrum");
+    $("splitCanvas").hidden = true;
+    $("blendCanvas").hidden = true;
+    $("singleCanvas").hidden = false;
+    $("singleImg").src = dct.src;
+    $("singleImg").classList.add("spectrum");
     setText($("singleTag"), dct.label);
   } else if (mode === "gradcam" && gradAvailable) {
-    splitCanvas.hidden = true;
-    singleCanvas.hidden = true;
-    blendCanvas.hidden = false;
+    $("splitCanvas").hidden = true;
+    $("singleCanvas").hidden = true;
+    $("blendCanvas").hidden = false;
     $("blendBaseImg").src = cropSrc;
     $("blendHeatImg").src = gradHeatSrc || gradSrc;
-    const op = Number($("gradOpacity").value || 55) / 100;
-    $("blendHeatImg").style.opacity = String(op);
+    $("blendHeatImg").style.opacity = String(Number($("gradOpacity").value || 55) / 100);
   }
 }
 
 // ============================================================================
-// Analyzing scan overlay (Signature moment 2)
+// Analyzing scan state (indeterminate only, 8s CLIP message)
 // ============================================================================
-function startScanOverlay() {
-  const ov = $("scanOverlay");
-  const msg = $("scanMessage");
-  if (ov) ov.hidden = false;
-  if (msg) msg.hidden = true;
+function startScan() {
+  $("scanOverlay").hidden = false;
+  $("scanMessage").hidden = true;
+  if (state.heroScene && state.heroScene.supported) state.heroScene.setScanActive(true);
   if (state.slowTimer) clearTimeout(state.slowTimer);
   state.slowTimer = window.setTimeout(() => {
-    if (state.busy && msg) {
-      setText(msg, "First run of a hybrid model downloads CLIP weights. This can take a while.");
-      msg.hidden = false;
+    if (state.busy) {
+      setText($("scanMessage"), "First run of a hybrid model downloads CLIP weights. This can take a while.");
+      $("scanMessage").hidden = false;
     }
   }, 8000);
 }
 
-function stopScanOverlay() {
+function stopScan() {
   if (state.slowTimer) {
     clearTimeout(state.slowTimer);
     state.slowTimer = null;
   }
-  const ov = $("scanOverlay");
-  if (ov) ov.hidden = true;
+  $("scanOverlay").hidden = true;
+  if (state.heroScene && state.heroScene.supported) state.heroScene.setScanActive(false);
 }
 
 // ============================================================================
-// Result reveal sequence (~900ms, interruptible) (Signature moment 3)
+// Verdict Reveal (~1.2s, skippable, SplitText + GSAP timeline)
 // ============================================================================
+function cancelReveal() {
+  if (state.revealTl) {
+    state.revealTl.progress(1).kill();
+    state.revealTl = null;
+  }
+  $("skipRevealBtn").hidden = true;
+}
+
 function renderResult(res, instant = false) {
   cancelReveal();
   state.result = res;
 
-  $("idleStage").hidden = true;
-  $("viewerControls").hidden = false;
   $("emptyVerdict").hidden = true;
   $("verdictBody").hidden = false;
 
@@ -414,27 +516,35 @@ function renderResult(res, instant = false) {
   const probPct = Number(res.prob_fake) * 100;
   const tauPct = Number(res.tau_val ?? 0.5) * 100;
 
-  // Prepare viewer in split mode
+  // Update hero Three.js scene with returned crop & DCT
+  const cropSrc = res.demo_crop_url || imgSrcFromB64(res.crop_png_b64) || state.previewUrl;
+  const dctSrc = res.demo_dct_url || imgSrcFromB64(res.dct_y_png_b64 || res.dct_png_b64);
+  if (cropSrc && dctSrc) {
+    if (state.heroScene && state.heroScene.supported) {
+      state.heroScene.loadPair(cropSrc, dctSrc).catch(() => {});
+    } else {
+      $("fallbackFaceImg").src = cropSrc;
+      $("fallbackSpecImg").src = dctSrc;
+    }
+  }
+
   applyViewerMode("split");
 
-  // Prepare verdict word + icon (never color alone)
   const wordRow = $("verdictWordRow");
   wordRow.className = `verdict-word-row ${isFake ? "fake" : "real"}`;
   clear($("verdictIconWrap"));
-  $("verdictIconWrap").appendChild(makeVerdictIcon(isFake, 28));
-  setText($("verdictWord"), isFake ? "Synthetic" : "Authentic");
+  $("verdictIconWrap").appendChild(makeVerdictIcon(isFake, 30));
+  const wordEl = $("verdictWord");
+  setText(wordEl, isFake ? "Synthetic" : "Authentic");
 
-  // Probability scale tau line
   $("probTauLine").style.left = `${Math.max(0, Math.min(100, tauPct))}%`;
-  setText($("probTauAxis"), `Threshold τ ${Number(res.tau_val ?? 0.5).toFixed(3)}`);
+  setText($("probTauAxis"), `τ ${Number(res.tau_val ?? 0.5).toFixed(3)}`);
 
   const marker = $("probMarker");
   marker.className = `prob-marker ${isFake ? "fake" : "real"}`;
 
-  // Gate α bar (shown for hybrid models only, hidden for CNNs)
-  const gateBlock = $("gateBlock");
   const hasAlpha = res.alpha !== null && res.alpha !== undefined && Number.isFinite(Number(res.alpha));
-  gateBlock.hidden = !hasAlpha;
+  $("gateBlock").hidden = !hasAlpha;
   const alphaPct = hasAlpha ? Math.max(0, Math.min(100, Number(res.alpha) * 100)) : 0;
   if (hasAlpha) {
     setText($("gateValue"), `α = ${Number(res.alpha).toFixed(3)}`);
@@ -442,7 +552,6 @@ function renderResult(res, instant = false) {
     setText($("gateClipPct"), `${(100 - alphaPct).toFixed(0)}%`);
   }
 
-  // Details list
   setText($("detModel"), res.short_name || readableModel(res.model_choice));
   setText($("detDistortion"), res.distortion_label || "Clean");
   setText($("detCrop"), res.crop_status || "Aligned");
@@ -450,57 +559,78 @@ function renderResult(res, instant = false) {
   setText($("detDevice"), res.device || "--");
   setText($("detLatency"), res.elapsed_ms != null ? `${Math.round(res.elapsed_ms)} ms` : "--");
 
-  const skipAnim = instant || prefersReducedMotion();
-  if (skipAnim) {
+  if (instant || prefersReducedMotion() || !gsapLib) {
     setSplitPosition(50);
     setText($("probBig"), `${probPct.toFixed(1)}%`);
     marker.style.left = `${Math.max(0, Math.min(100, probPct))}%`;
-    wordRow.classList.remove("pre-reveal");
     if (hasAlpha) {
       $("gateSegDct").style.width = `${alphaPct}%`;
       $("gateSegClip").style.width = `${100 - alphaPct}%`;
     }
+    if (state.heroScene && state.heroScene.supported) setMorphUI(1);
     return;
   }
 
-  // Initial reveal state
-  setSplitPosition(100);
-  setText($("probBig"), "0.0%");
-  marker.style.left = "0%";
-  wordRow.classList.add("pre-reveal");
-  if (hasAlpha) {
-    $("gateSegDct").style.width = "0%";
-    $("gateSegClip").style.width = "0%";
+  // Skippable ~1.2s GSAP timeline
+  const skipBtn = $("skipRevealBtn");
+  skipBtn.hidden = false;
+
+  const counter = { p: 0, split: 100, morph: state.morphVal };
+  let splitInstance = null;
+  if (SplitTextLib) {
+    try {
+      splitInstance = SplitTextLib.create(wordEl, { type: "chars" });
+    } catch {
+      splitInstance = null;
+    }
   }
 
-  const start = performance.now();
-  const duration = 640;
-  const tick = (now) => {
-    const t = Math.min(1, (now - start) / duration);
-    const eased = 1 - Math.pow(1 - t, 3);
-    setSplitPosition(100 - 50 * eased);
-    setText($("probBig"), `${(probPct * eased).toFixed(1)}%`);
-    marker.style.left = `${Math.max(0, Math.min(100, probPct * eased))}%`;
-    if (t < 1) {
-      state.revealRaf = requestAnimationFrame(tick);
-    } else {
-      state.revealRaf = null;
-    }
-  };
-  state.revealRaf = requestAnimationFrame(tick);
+  const tl = gsapLib.timeline({
+    onComplete() {
+      skipBtn.hidden = true;
+      if (splitInstance && typeof splitInstance.revert === "function") splitInstance.revert();
+      state.revealTl = null;
+    },
+  });
 
-  state.revealTimer = window.setTimeout(() => {
-    wordRow.classList.remove("pre-reveal");
-    if (hasAlpha) {
-      $("gateSegDct").style.width = `${alphaPct}%`;
-      $("gateSegClip").style.width = `${100 - alphaPct}%`;
-    }
-    state.revealTimer = null;
-  }, 600);
+  if (splitInstance && splitInstance.chars && splitInstance.chars.length) {
+    tl.from(splitInstance.chars, {
+      opacity: 0,
+      y: 18,
+      duration: 0.42,
+      stagger: 0.025,
+      ease: "power3.out",
+    }, 0.05);
+  }
+
+  tl.to(
+    counter,
+    {
+      p: probPct,
+      split: 50,
+      morph: 1,
+      duration: 0.72,
+      ease: "power2.out",
+      onUpdate() {
+        setText($("probBig"), `${counter.p.toFixed(1)}%`);
+        marker.style.left = `${Math.max(0, Math.min(100, counter.p))}%`;
+        setSplitPosition(counter.split);
+        if (state.heroScene && state.heroScene.supported) setMorphUI(counter.morph);
+      },
+    },
+    0
+  );
+
+  if (hasAlpha) {
+    tl.fromTo($("gateSegDct"), { width: "0%" }, { width: `${alphaPct}%`, duration: 0.38, ease: "power2.out" }, 0.72);
+    tl.fromTo($("gateSegClip"), { width: "0%" }, { width: `${100 - alphaPct}%`, duration: 0.38, ease: "power2.out" }, 0.72);
+  }
+
+  state.revealTl = tl;
 }
 
 // ============================================================================
-// Session history
+// Session History
 // ============================================================================
 function pushHistory(res) {
   const thumb = res.demo_crop_url || imgSrcFromB64(res.crop_png_b64) || state.previewUrl;
@@ -516,48 +646,46 @@ function pushHistory(res) {
 
 function renderHistory() {
   const list = $("historyList");
-  const clearBtn = $("clearHistoryBtn");
   clear(list);
-  clearBtn.hidden = state.history.length === 0;
-
+  $("clearHistoryBtn").hidden = state.history.length === 0;
   if (!state.history.length) {
     list.appendChild(el("p", { className: "pane-empty", text: "Analyzed images appear here for quick recall." }));
     return;
   }
-
   for (const item of state.history) {
     const r = item.result;
     const isFake = Boolean(r.is_fake);
-    const btn = el(
-      "button",
-      {
-        type: "button",
-        className: "hist-item",
-        onClick: () => {
-          renderResult(r, true);
-          switchTab("inspect");
+    list.appendChild(
+      el(
+        "button",
+        {
+          type: "button",
+          className: "hist-item",
+          onClick: () => {
+            renderResult(r, true);
+            window.location.hash = "#workbench";
+          },
         },
-      },
-      [
-        el("img", { src: item.thumb, alt: "" }),
-        el("span", { className: "hist-info" }, [
-          el("span", {
-            className: `hist-verdict ${isFake ? "fake" : "real"}`,
-            text: `${isFake ? "Synthetic" : "Authentic"} ${formatPct(r.prob_fake)}`,
-          }),
-          el("span", {
-            className: "hist-meta",
-            text: `${item.fileName} — ${r.short_name || readableModel(r.model_choice)}`,
-          }),
-        ]),
-      ]
+        [
+          el("img", { src: item.thumb, alt: "" }),
+          el("span", { className: "hist-info" }, [
+            el("span", {
+              className: `hist-verdict ${isFake ? "fake" : "real"}`,
+              text: `${isFake ? "Synthetic" : "Authentic"} ${formatPct(r.prob_fake)}`,
+            }),
+            el("span", {
+              className: "hist-meta",
+              text: `${item.fileName} — ${r.short_name || readableModel(r.model_choice)}`,
+            }),
+          ]),
+        ]
+      )
     );
-    list.appendChild(btn);
   }
 }
 
 // ============================================================================
-// API actions: Analyze, Compare, Stress test
+// API Calls: analyze, compare (jury), stress-test
 // ============================================================================
 async function runAnalyze() {
   if (!state.file || state.busy) return;
@@ -575,18 +703,16 @@ async function runAnalyze() {
   state.busy = true;
   setActionButtonsEnabled(true);
   setStatus("busy", "Analyzing…");
-  startScanOverlay();
+  startScan();
 
   try {
     const fd = new FormData();
     fd.append("file", state.file);
     fd.append("model_choice", modelKey);
     fd.append("distortion", distortion);
-
     const resp = await fetch("/api/analyze", { method: "POST", body: fd });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.detail || `Server error (${resp.status})`);
-
     renderResult(data, false);
     pushHistory(data);
     setStatus("ok", `${data.device || "cpu"} ${Math.round(data.elapsed_ms || 0)} ms`);
@@ -595,7 +721,7 @@ async function runAnalyze() {
     showError(`Could not analyze image: ${err.message}`);
   } finally {
     state.busy = false;
-    stopScanOverlay();
+    stopScan();
     setActionButtonsEnabled(Boolean(state.file));
   }
 }
@@ -604,89 +730,42 @@ async function runCompare() {
   if (!state.file || state.busy) return;
   const distortion = $("distortionSelect").value;
   clearError();
-  const body = $("compareBody");
-  clear(body);
 
   if (state.demo) {
-    const demoRows = ["e9_full", "e9_b", "dual_branch_distaug", "dual_branch"].map((k, i) => ({
-      short_name: readableModel(k),
-      is_fake: i !== 3,
-      prob_fake: [0.874, 0.791, 0.912, 0.448][i],
-      tau_val: 0.5,
-      alpha: i < 2 ? [0.62, 0.49][i] : null,
-      elapsed_ms: 0,
-    }));
-    renderCompareRows(demoRows, readableDistortion(distortion));
+    renderJuryChart($("juryWrap"), [
+      { short_name: "Spectrum Gate E9-full", is_fake: true, prob_fake: 0.874, tau_val: 0.5 },
+      { short_name: "Spectrum Gate E9-b", is_fake: true, prob_fake: 0.791, tau_val: 0.52 },
+      { short_name: "Dual-Branch DistAug", is_fake: true, prob_fake: 0.912, tau_val: 0.48 },
+      { short_name: "Dual-Branch Clean", is_fake: false, prob_fake: 0.448, tau_val: 0.5 },
+    ]);
+    setText($("jurySubtitle"), readableDistortion(distortion));
     return;
   }
 
   state.busy = true;
   setActionButtonsEnabled(true);
   setStatus("busy", "Comparing models…");
-  startScanOverlay();
+  startScan();
 
   try {
     const fd = new FormData();
     fd.append("file", state.file);
     fd.append("distortion", distortion);
     fd.append("scope", "all");
-
     const resp = await fetch("/api/compare", { method: "POST", body: fd });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.detail || `Server error (${resp.status})`);
-
-    renderCompareRows(data.results || [], data.distortion_label || readableDistortion(distortion));
-    setStatus("ok", "Comparison ready");
+    renderJuryChart($("juryWrap"), data.results || []);
+    setText($("jurySubtitle"), data.distortion_label || readableDistortion(distortion));
+    setStatus("ok", "Jury ready");
   } catch (err) {
     setStatus("err", "Compare failed");
     showError(`Could not compare models: ${err.message}`);
   } finally {
     state.busy = false;
-    stopScanOverlay();
+    stopScan();
     setActionButtonsEnabled(Boolean(state.file));
   }
-}
-
-function renderCompareRows(rows, distLabel) {
-  const wrap = $("compareBody");
-  clear(wrap);
-  if (!rows.length) {
-    wrap.appendChild(el("p", { className: "pane-empty", text: "No comparison results returned." }));
-    return;
-  }
-  const table = el("table", { className: "data-table compact" });
-  table.appendChild(
-    el("thead", {}, [
-      el("tr", {}, [
-        el("th", { text: "Model" }),
-        el("th", { text: "Verdict" }),
-        el("th", { className: "num", text: "P(fake)" }),
-        el("th", { className: "num", text: "α" }),
-        el("th", { className: "num", text: "ms" }),
-      ]),
-    ])
-  );
-  const tbody = el("tbody");
-  for (const r of rows) {
-    const isFake = Boolean(r.is_fake);
-    tbody.appendChild(
-      el("tr", {}, [
-        el("td", { text: r.short_name || readableModel(r.model_choice) }),
-        el("td", {}, [
-          el("span", {
-            className: `mini-pill ${isFake ? "fake" : "real"}`,
-            text: isFake ? "▲ Synthetic" : "● Authentic",
-          }),
-        ]),
-        el("td", { className: "num", text: formatPct(r.prob_fake) }),
-        el("td", { className: "num", text: r.alpha != null ? Number(r.alpha).toFixed(2) : "—" }),
-        el("td", { className: "num", text: r.elapsed_ms != null ? String(Math.round(r.elapsed_ms)) : "—" }),
-      ])
-    );
-  }
-  table.appendChild(tbody);
-  wrap.appendChild(el("div", { className: "table-scroll" }, [table]));
-  setText($("compareSubtitle"), distLabel ? `Condition: ${distLabel}` : "");
 }
 
 async function runStressTest() {
@@ -711,17 +790,15 @@ async function runStressTest() {
   state.busy = true;
   setActionButtonsEnabled(true);
   setStatus("busy", "Running stress test…");
-  startScanOverlay();
+  startScan();
 
   try {
     const fd = new FormData();
     fd.append("file", state.file);
     fd.append("model_choice", modelKey);
-
     const resp = await fetch("/api/stress-test", { method: "POST", body: fd });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.detail || `Server error (${resp.status})`);
-
     renderStressCurve($("stressSvgWrap"), data.points || [], prefersReducedMotion());
     setStatus("ok", "Stress test done");
   } catch (err) {
@@ -729,14 +806,105 @@ async function runStressTest() {
     showError(`Could not run stress test: ${err.message}`);
   } finally {
     state.busy = false;
-    stopScanOverlay();
+    stopScan();
     setActionButtonsEnabled(Boolean(state.file));
   }
 }
 
 // ============================================================================
-// Benchmarks & Figures tabs
+// Evidence: 5-Chapter ScrollTrigger Story + Selected Results Drawer
 // ============================================================================
+function activateChapter(idx) {
+  const meta = CHAPTER_META[idx] || CHAPTER_META[0];
+  setText($("stageTitle"), meta.title);
+  setText($("stageCaption"), meta.caption);
+
+  document.querySelectorAll(".story-chapter").forEach((c) => {
+    c.classList.toggle("active", Number(c.dataset.chapter) === idx);
+  });
+  document.querySelectorAll(".stage-panel").forEach((p) => {
+    p.classList.toggle("active", Number(p.dataset.panel) === idx);
+  });
+}
+
+function setupEvidenceScroll() {
+  if (state.evidenceReady) return;
+  if (!ScrollTriggerLib || prefersReducedMotion() || window.innerWidth <= 980) return;
+
+  state.evidenceReady = true;
+  document.querySelectorAll(".story-chapter").forEach((chap) => {
+    const idx = Number(chap.dataset.chapter);
+    const st = ScrollTriggerLib.create({
+      trigger: chap,
+      start: "top 58%",
+      end: "bottom 42%",
+      onEnter: () => activateChapter(idx),
+      onEnterBack: () => activateChapter(idx),
+    });
+    state.evidenceTriggers.push(st);
+  });
+}
+
+function applyIllustrativeDegradation(distKey) {
+  const canvas = $("degradeCanvas");
+  const img = state.degradeSourceImg;
+  if (!canvas || !img) return;
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.filter = "none";
+
+  const key = String(distKey || "");
+  if (key.startsWith("blur_s")) {
+    const sigma = Number(key.replace("blur_s", "")) || 1;
+    ctx.filter = `blur(${(sigma * 2.2).toFixed(1)}px)`;
+    ctx.drawImage(img, 0, 0, W, H);
+    ctx.filter = "none";
+  } else if (key.startsWith("resize_")) {
+    const ratio = Number(key.replace("resize_", "")) || 0.5;
+    const sw = Math.max(8, Math.round(W * ratio));
+    const sh = Math.max(8, Math.round(H * ratio));
+    const tmp = document.createElement("canvas");
+    tmp.width = sw;
+    tmp.height = sh;
+    tmp.getContext("2d").drawImage(img, 0, 0, sw, sh);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tmp, 0, 0, sw, sh, 0, 0, W, H);
+    ctx.imageSmoothingEnabled = true;
+  } else if (key.startsWith("noise_s")) {
+    ctx.drawImage(img, 0, 0, W, H);
+    const sigma = Number(key.replace("noise_s", "")) || 0.03;
+    const id = ctx.getImageData(0, 0, W, H);
+    const data = id.data;
+    const amp = sigma * 255 * 2.2;
+    // Deterministic pseudo-random grain so slider feels stable
+    let seed = 42;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296 - 0.5;
+    };
+    for (let i = 0; i < data.length; i += 4) {
+      const n = rand() * amp;
+      data[i] = Math.max(0, Math.min(255, data[i] + n));
+      data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + n));
+      data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + n));
+    }
+    ctx.putImageData(id, 0, 0);
+  } else if (key.startsWith("jpeg_q")) {
+    const q = Number(key.replace("jpeg_q", "")) || 50;
+    const blocks = Math.max(16, Math.round(W * (0.2 + (q / 100) * 0.8)));
+    const tmp = document.createElement("canvas");
+    tmp.width = blocks;
+    tmp.height = blocks;
+    const tctx = tmp.getContext("2d");
+    tctx.drawImage(img, 0, 0, blocks, blocks);
+    ctx.drawImage(tmp, 0, 0, blocks, blocks, 0, 0, W, H);
+  } else {
+    ctx.drawImage(img, 0, 0, W, H);
+  }
+}
+
 function cellHeatClass(colName, rawVal) {
   const n = Number(rawVal);
   if (!Number.isFinite(n)) return "";
@@ -747,30 +915,21 @@ function cellHeatClass(colName, rawVal) {
     return "hm-low";
   }
   if (n >= 0 && n <= 1.0 && (lower.includes("auc") || lower.includes("acc") || lower.includes("e9") || lower.includes("clip") || lower.includes("efficient") || lower.includes("dual"))) {
-    if (n >= 0.90) return "hm-high";
-    if (n >= 0.70) return "hm-mid";
+    if (n >= 0.9) return "hm-high";
+    if (n >= 0.7) return "hm-mid";
     return "hm-low";
   }
   return "";
 }
 
-function renderBenchmarkTable(tableObj) {
-  const wrap = $("benchTableWrap");
+function renderDrawerTable(tableObj) {
+  const wrap = $("drawerTableWrap");
   clear(wrap);
   if (!tableObj) return;
-
-  setText($("benchTableTitle"), tableObj.title || "");
-  setText($("benchTableSubtitle"), tableObj.subtitle || "");
-
   const cols = tableObj.columns || [];
   const rows = tableObj.rows || [];
   const table = el("table", { className: "data-table" });
-  const headRow = el("tr");
-  for (const col of cols) {
-    headRow.appendChild(el("th", { text: readableColumn(col) }));
-  }
-  table.appendChild(el("thead", {}, [headRow]));
-
+  table.appendChild(el("thead", {}, [el("tr", {}, cols.map((c) => el("th", { text: readableColumn(c) })))]));
   const tbody = el("tbody");
   for (const row of rows) {
     const tr = el("tr");
@@ -779,8 +938,7 @@ function renderBenchmarkTable(tableObj) {
       const isNum = val !== "" && val !== null && val !== undefined && Number.isFinite(Number(val));
       let display = val == null ? "" : String(val);
       if (idx === 0) {
-        if (tableObj.id === "distortions") display = readableDistortion(display);
-        else display = readableModel(display);
+        display = tableObj.id === "distortions" ? readableDistortion(display) : readableModel(display);
       } else if (col === "Model") {
         display = readableModel(display);
       }
@@ -793,73 +951,112 @@ function renderBenchmarkTable(tableObj) {
   wrap.appendChild(el("div", { className: "table-scroll" }, [table]));
 }
 
-function renderBenchmarks(data) {
+function renderEvidence(data) {
   state.benchmarks = data;
   const tables = data.tables || [];
-  const figures = data.figures || [];
-
-  // Interactive Collapse Explorer (table3 distortions)
   const distTable = tables.find((t) => t.id === "distortions");
-  renderCollapseExplorer($("collapseControls"), $("collapseAxis"), distTable);
-
-  // Unseen-generator dot plot (table6 e3_logo)
+  const inDomainTable = tables.find((t) => t.id === "in_domain");
   const logoTable = tables.find((t) => t.id === "e3_logo");
+  const crossTable = tables.find((t) => t.id === "cross_dataset");
+
+  // Chapter 1
+  renderInDomainChart($("inDomainChart"), inDomainTable);
+
+  // Chapter 2: interactive slider + chips + illustrative degraded face
+  const updatePressure = renderPressureAxis($("pressureChart"), distTable);
+  const slider = $("pressureSlider");
+  const chipsWrap = $("pressureChips");
+  clear(chipsWrap);
+
+  const sampleImg = new Image();
+  sampleImg.onload = () => {
+    state.degradeSourceImg = sampleImg;
+    if (distTable && distTable.rows[Number(slider.value)]) {
+      applyIllustrativeDegradation(distTable.rows[Number(slider.value)][distTable.columns[0]]);
+    }
+  };
+  sampleImg.src = "/static/samples/sample_fake_inpainting.png";
+
+  if (distTable && distTable.rows.length) {
+    slider.max = String(distTable.rows.length - 1);
+    const chipBtns = distTable.rows.map((row, idx) => {
+      const key = row[distTable.columns[0]];
+      const btn = el("button", {
+        type: "button",
+        className: "chip-btn",
+        text: readableDistortion(key),
+        onClick: () => selectDist(idx),
+      });
+      chipsWrap.appendChild(btn);
+      return btn;
+    });
+
+    const selectDist = (idx) => {
+      const clamped = Math.max(0, Math.min(distTable.rows.length - 1, idx));
+      slider.value = String(clamped);
+      const key = updatePressure(clamped);
+      setText($("pressureLabel"), readableDistortion(key));
+      chipBtns.forEach((b, i) => b.classList.toggle("active", i === clamped));
+      applyIllustrativeDegradation(key);
+    };
+
+    slider.addEventListener("input", () => selectDist(Number(slider.value)));
+    selectDist(distTable.rows.length - 1);
+  }
+
+  // Chapter 3
   renderLogoDotPlot($("logoLegend"), $("logoDotPlot"), logoTable);
 
-  // Subtabs for all 8 tables
-  const subtabs = $("tableSubtabs");
+  // Chapter 4
+  renderKaggleChart($("kaggleChart"), crossTable);
+
+  // Chapter 5: animated SVG + white-plate figures (positive captions written in web/)
+  renderMethodologyDiagram($("archDiagramWrap"));
+  const figWrap = $("evidenceFigPair");
+  clear(figWrap);
+  const apiFigs = data.figures || [];
+  const chosenFigs = EVIDENCE_FIGURES.filter((ef) => apiFigs.some((af) => String(af.url).endsWith(ef.filename)));
+  const lbItems = chosenFigs.map((ef) => ({
+    title: ef.title,
+    src: `/results-figures/${ef.filename}`,
+    dark: false,
+    spectrum: false,
+  }));
+  chosenFigs.forEach((ef, idx) => {
+    figWrap.appendChild(
+      el(
+        "button",
+        {
+          type: "button",
+          className: "fig-plate",
+          "aria-label": `Open ${ef.title}`,
+          onClick: () => openLightbox(lbItems, idx),
+        },
+        [
+          el("img", { src: `/results-figures/${ef.filename}`, alt: ef.title, loading: "lazy" }),
+          el("span", { className: "fig-plate-cap", text: ef.caption }),
+        ]
+      )
+    );
+  });
+
+  // Selected Results Drawer (chapters 1–4 tables only)
+  const subtabs = $("drawerSubtabs");
   clear(subtabs);
-  tables.forEach((t, idx) => {
+  const available = EVIDENCE_TABLES.map((spec) => ({ spec, table: tables.find((t) => t.id === spec.id) })).filter((x) => x.table);
+  available.forEach((item, idx) => {
     const btn = el("button", {
       type: "button",
       className: `subtab${idx === 0 ? " active" : ""}`,
-      text: t.title || t.id,
+      text: item.spec.label,
       onClick: () => {
-        state.activeTableId = t.id;
         subtabs.querySelectorAll(".subtab").forEach((b) => b.classList.toggle("active", b === btn));
-        renderBenchmarkTable(t);
+        renderDrawerTable(item.table);
       },
     });
     subtabs.appendChild(btn);
   });
-  if (tables.length) {
-    state.activeTableId = tables[0].id;
-    renderBenchmarkTable(tables[0]);
-  }
-
-  // Editorial Figures gallery (white plates)
-  const gallery = $("figuresGallery");
-  clear(gallery);
-  if (!figures.length) {
-    gallery.appendChild(el("p", { className: "pane-empty", text: "No benchmark figures found." }));
-    return;
-  }
-  state.lightboxList = figures.map((f) => ({
-    title: f.title || f.id,
-    src: f.url,
-    dark: false,
-    spectrum: false,
-  }));
-
-  figures.forEach((fig, idx) => {
-    const plate = el(
-      "button",
-      {
-        type: "button",
-        className: "fig-plate",
-        "aria-label": `Open figure: ${fig.title || fig.id}`,
-        onClick: () => openLightbox(state.lightboxList, idx),
-      },
-      [el("img", { src: fig.url, alt: fig.title || fig.id, loading: "lazy" })]
-    );
-    gallery.appendChild(
-      el("figure", { className: "fig-entry" }, [
-        plate,
-        el("h3", { text: fig.title || fig.id }),
-        el("figcaption", { text: fig.caption || "" }),
-      ])
-    );
-  });
+  if (available.length) renderDrawerTable(available[0].table);
 }
 
 // ============================================================================
@@ -869,7 +1066,6 @@ function openLightbox(items, idx = 0) {
   if (!items || !items.length) return;
   state.lightboxList = items;
   state.lightboxIdx = Math.max(0, Math.min(items.length - 1, idx));
-
   const modal = $("lightbox");
   modal.hidden = false;
   updateLightboxFrame();
@@ -881,7 +1077,7 @@ function openLightbox(items, idx = 0) {
 function updateLightboxFrame() {
   const item = state.lightboxList[state.lightboxIdx];
   if (!item) return;
-  setText($("lbTitle"), item.title || "Figure");
+  setText($("lbTitle"), item.title || "Image");
   const stage = $("lbStage");
   const img = $("lbImg");
   stage.classList.toggle("dark-plate", Boolean(item.dark));
@@ -895,8 +1091,7 @@ function updateLightboxFrame() {
 }
 
 function closeLightbox() {
-  const modal = $("lightbox");
-  modal.hidden = true;
+  $("lightbox").hidden = true;
   if (state.lightboxReleaseTrap) {
     state.lightboxReleaseTrap();
     state.lightboxReleaseTrap = null;
@@ -910,9 +1105,10 @@ function stepLightbox(delta) {
 }
 
 function expandCurrentViewer() {
-  if (!state.result) return;
   const res = state.result;
-  const cropSrc = res.demo_crop_url || imgSrcFromB64(res.crop_png_b64) || state.previewUrl;
+  const cropSrc = res
+    ? res.demo_crop_url || imgSrcFromB64(res.crop_png_b64) || state.previewUrl
+    : state.previewUrl || "/static/samples/sample_real_wiki.png";
   const dct = getDctLayer(res);
   const items = [
     { title: "Aligned face crop", src: cropSrc, dark: true, spectrum: false },
@@ -921,24 +1117,21 @@ function expandCurrentViewer() {
   if (hasGradCam(res)) {
     items.push({ title: "Grad-CAM overlay", src: imgSrcFromB64(res.gradcam_png_b64), dark: true, spectrum: false });
   }
-  const startIdx = state.viewMode === "dct" ? 1 : state.viewMode === "gradcam" && items[2] ? 2 : 0;
-  openLightbox(items, startIdx);
+  const idx = state.viewMode === "dct" ? 1 : state.viewMode === "gradcam" && items[2] ? 2 : 0;
+  openLightbox(items, idx);
 }
 
 // ============================================================================
-// Bootstrap & Event wiring
+// Bootstrap & Events
 // ============================================================================
 async function loadBootstrap() {
-  if (state.demo) {
-    $("demoBanner").hidden = false;
-  }
+  if (state.demo) $("demoBanner").hidden = false;
   setStatus("busy", "Connecting…");
 
   try {
     const resp = await fetch("/api/models");
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
-
     state.models = data.models || [];
     state.distortions = data.distortions || [];
     state.samples = data.samples || [];
@@ -953,13 +1146,13 @@ async function loadBootstrap() {
       hideSystemBanner();
       const list = state.models.length
         ? state.models
-        : [{ key: "e9_full", short_name: "Spectrum Gate E9-full (demo)", summary: "Demo fixture" }];
+        : [{ key: "e9_full", short_name: "Spectrum-Gated Hybrid (demo)", summary: "Demo fixture" }];
       for (const m of list) {
         modelSel.appendChild(el("option", { value: m.key, text: m.short_name || m.key }));
       }
       setStatus("ok", state.demo ? "Demo mode" : "Ready");
     }
-    updateModelNotes();
+    updateModelSummary();
 
     const distSel = $("distortionSelect");
     clear(distSel);
@@ -971,32 +1164,28 @@ async function loadBootstrap() {
     clear(sGrid);
     for (const s of state.samples) {
       const gt = String(s.ground_truth || "").toLowerCase();
-      const tile = el(
-        "button",
-        {
-          type: "button",
-          className: "sample-tile",
-          dataset: { url: s.url },
-          onClick: () => selectSample(s),
-        },
-        [
-          el("img", { src: s.url, alt: s.label || s.id }),
-          el("span", { className: "sample-text" }, [
-            el("span", { className: "sample-lbl", text: s.label || s.id }),
-            el("span", { className: `sample-gt ${gt === "authentic" || gt === "real" ? "real" : gt === "synthetic" || gt === "fake" ? "fake" : ""}`, text: gt === "authentic" || gt === "real" ? "Authentic" : gt === "synthetic" || gt === "fake" ? "Synthetic" : "" }),
-          ]),
-        ]
+      const isReal = gt === "authentic" || gt === "real";
+      const isFake = gt === "synthetic" || gt === "fake";
+      sGrid.appendChild(
+        el(
+          "button",
+          {
+            type: "button",
+            className: "sample-tile",
+            dataset: { url: s.url },
+            onClick: () => selectSample(s),
+          },
+          [
+            el("img", { src: s.url, alt: s.label || s.id }),
+            el("span", { className: "sample-text" }, [
+              el("span", { className: "sample-lbl", text: s.label || s.id }),
+              el("span", { className: `sample-gt ${isReal ? "real" : isFake ? "fake" : ""}`, text: s.ground_truth || "" }),
+            ]),
+          ]
+        )
       );
-      sGrid.appendChild(tile);
     }
-
-    // Ensure idle viewer has valid DCT paired PNG
-    const idleBase = $("idleBaseImg");
-    const idleOver = $("idleOverImg");
-    if (idleBase && idleOver && SAMPLE_DCT_MAP[idleBase.getAttribute("src")]) {
-      idleOver.src = SAMPLE_DCT_MAP[idleBase.getAttribute("src")];
-    }
-  } catch (err) {
+  } catch {
     setStatus("err", "API offline");
     showSystemBanner("API offline. Start the server with python app.py and reload.");
   }
@@ -1005,20 +1194,46 @@ async function loadBootstrap() {
     const resp = await fetch("/api/benchmarks");
     if (resp.ok) {
       const benchData = await resp.json();
-      renderBenchmarks(benchData);
+      renderEvidence(benchData);
     }
   } catch {
-    // Benchmarks stay quiet if offline
+    // Keep UI clean when offline
   }
 }
 
 function initEvents() {
-  // Tabs
-  document.querySelectorAll(".nav-tab").forEach((btn) => {
-    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  window.addEventListener("hashchange", () => applyRoute(false));
+
+  // Full-page drag anywhere to upload
+  let dragDepth = 0;
+  const pageOverlay = $("pageDropOverlay");
+  window.addEventListener("dragenter", (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
+      dragDepth++;
+      pageOverlay.hidden = false;
+    }
+  });
+  window.addEventListener("dragover", (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
+      e.preventDefault();
+    }
+  });
+  window.addEventListener("dragleave", () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) pageOverlay.hidden = true;
+  });
+  window.addEventListener("drop", (e) => {
+    dragDepth = 0;
+    pageOverlay.hidden = true;
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) {
+      e.preventDefault();
+      loadSelectedFile(f, f.name);
+      if (resolveRoute(window.location.hash) !== "inspect") window.location.hash = "#workbench";
+    }
   });
 
-  // Dropzone & file input
+  // Dropzone click & keyboard
   const dz = $("dropzone");
   const fi = $("fileInput");
   dz.addEventListener("click", () => fi.click());
@@ -1031,33 +1246,17 @@ function initEvents() {
   fi.addEventListener("change", () => {
     if (fi.files && fi.files[0]) loadSelectedFile(fi.files[0], fi.files[0].name);
   });
-  ["dragenter", "dragover"].forEach((ev) => {
-    dz.addEventListener(ev, (e) => {
-      e.preventDefault();
-      dz.classList.add("dragover");
-    });
-  });
-  ["dragleave", "drop"].forEach((ev) => {
-    dz.addEventListener(ev, (e) => {
-      e.preventDefault();
-      dz.classList.remove("dragover");
-    });
-  });
-  dz.addEventListener("drop", (e) => {
-    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (f) loadSelectedFile(f, f.name);
-  });
 
-  // Paste Ctrl+V image
+  // Paste Ctrl+V
   window.addEventListener("paste", (e) => {
     const items = e.clipboardData && e.clipboardData.items;
     if (!items) return;
     for (const item of items) {
       if (item.type && item.type.startsWith("image/")) {
-        const file = item.getAsFile();
-        if (file) {
-          loadSelectedFile(file, "Pasted image");
-          switchTab("inspect");
+        const f = item.getAsFile();
+        if (f) {
+          loadSelectedFile(f, "Pasted image");
+          window.location.hash = "#workbench";
           break;
         }
       }
@@ -1065,18 +1264,17 @@ function initEvents() {
   });
 
   $("clearBtn").addEventListener("click", clearSelection);
-  $("modelSelect").addEventListener("change", updateModelNotes);
-
-  // Action buttons
+  $("modelSelect").addEventListener("change", updateModelSummary);
   $("analyzeBtn").addEventListener("click", runAnalyze);
   $("compareBtn").addEventListener("click", runCompare);
   $("stressBtn").addEventListener("click", runStressTest);
+  $("skipRevealBtn").addEventListener("click", cancelReveal);
   $("clearHistoryBtn").addEventListener("click", () => {
     state.history = [];
     renderHistory();
   });
 
-  // Viewer mode buttons
+  // Viewer controls
   document.querySelectorAll(".vp-btn[data-mode]").forEach((btn) => {
     btn.addEventListener("click", () => applyViewerMode(btn.dataset.mode));
   });
@@ -1086,13 +1284,12 @@ function initEvents() {
     applyViewerMode(state.viewMode);
   });
   $("gradOpacity").addEventListener("input", (e) => {
-    const op = Number(e.target.value) / 100;
-    $("blendHeatImg").style.opacity = String(op);
+    $("blendHeatImg").style.opacity = String(Number(e.target.value) / 100);
     setText($("gradOpacityVal"), `${e.target.value}%`);
   });
   $("expandBtn").addEventListener("click", expandCurrentViewer);
 
-  // Lightbox controls
+  // Lightbox
   $("lbClose").addEventListener("click", closeLightbox);
   $("lbPrev").addEventListener("click", () => stepLightbox(-1));
   $("lbNext").addEventListener("click", () => stepLightbox(1));
@@ -1113,14 +1310,13 @@ function initEvents() {
     if (e.key === "ArrowLeft") stepLightbox(-1);
     if (e.key === "ArrowRight") stepLightbox(1);
   });
-
-  // Pause idle sweep when tab hidden
-  document.addEventListener("visibilitychange", updateIdleSweep);
 }
 
-// Initialize
+// Start
 initEvents();
-renderMethodologyDiagram($("archDiagramWrap"));
-renderHistory();
+renderJuryChart($("juryWrap"), []);
 renderStressCurve($("stressSvgWrap"), [], true);
+renderHistory();
+initHeroScene();
+applyRoute(false);
 loadBootstrap();
