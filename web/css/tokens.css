@@ -1,0 +1,48 @@
+:root {
+  /* Inferno-derived dark forensic palette */
+  --bg: #100C1F;
+  --surface: #1A1530;
+  --surface-raised: #221C3D;
+  --line: #302950;
+  --text: #EFECF8;
+  --muted: #A8A1C4;
+  --signal: #FCA50A;
+  --signal-dim: rgba(252, 165, 10, 0.16);
+  --spectrum: #932667;
+  --spectrum-glow: rgba(147, 38, 103, 0.34);
+  --real: #5AD8C4;
+  --real-dim: rgba(90, 216, 196, 0.14);
+  --fake: #FF5D6C;
+  --fake-dim: rgba(255, 93, 108, 0.14);
+
+  /* Fonts */
+  --font-display: "Bricolage Grotesque", system-ui, -apple-system, sans-serif;
+  --font-ui: "Instrument Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* Type scale */
+  --fs-13: 13px;
+  --fs-15: 15px;
+  --fs-18: 18px;
+  --fs-24: 24px;
+  --fs-36: 36px;
+  --fs-64: 64px;
+
+  /* Motion */
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --dur-micro: 160ms;
+  --dur-layout: 320ms;
+
+  /* Radii & Spacing */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --topbar-h: 58px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-micro: 0ms;
+    --dur-layout: 0ms;
+  }
+}
+
