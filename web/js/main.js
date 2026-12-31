@@ -49,20 +49,55 @@ const EVIDENCE_TABLES = [
   { id: "distortions", label: "Distortions" },
   { id: "e3_logo", label: "Unseen generators" },
   { id: "cross_dataset", label: "Kaggle 140k" },
+  { id: "ablations", label: "Ablations" },
+  { id: "e0_shortcuts", label: "Metadata study" },
+  { id: "sig_e9", label: "Significance (E9)" },
+  { id: "sig_e3", label: "Significance (E3)" },
 ];
 
-const EVIDENCE_FIGURES = [
+// All 6 publication figures from results/figures/, with concise factual captions authored in web/
+const ALL_EVIDENCE_FIGURES = [
+  {
+    filename: "combined_e4_e5_e9_robustness.png",
+    tag: "Fig 1",
+    title: "Distortion robustness curves (E4 / E5 / E9)",
+    caption: "ROC-AUC across all 13 JPEG, resize, blur, and noise conditions. Robust Hybrid stays at or above 0.970 throughout, while distortion-trained Dual-Branch CNN reaches 0.988 at noise σ=0.05.",
+  },
   {
     filename: "e8_mean_dct_spectra_ycbcr.png",
-    title: "Mean YCbCr 2D DCT spectra",
-    caption: "Average log-magnitude frequency spectra across Y, Cb, and Cr channels.",
+    tag: "Fig 2",
+    title: "Mean 2D log-magnitude YCbCr DCT spectra",
+    caption: "Average frequency energy across 2,000 test images for luminance (Y) and chroma (Cb, Cr) channels across authentic and synthetic sources.",
+  },
+  {
+    filename: "e9_gate_alpha_vs_distortion.png",
+    tag: "Fig 3",
+    title: "Spectrum gate α(x) across distortions",
+    caption: "Learned per-image gate values stay active across every distortion condition, balancing semantic CLIP features and YCbCr DCT frequency residuals.",
   },
   {
     filename: "e8_gradcam_overlays.png",
-    title: "Spatial Grad-CAM overlays",
-    caption: "Highlighted facial regions contributing to the CNN branch decision.",
+    tag: "Fig 4",
+    title: "Spatial Grad-CAM attention overlays",
+    caption: "Side-by-side Grad-CAM heatmaps on (1280, 7, 7) spatial feature maps illustrating where the CNN branches focus on authentic and synthetic faces.",
+  },
+  {
+    filename: "e0_forensic_distributions.png",
+    tag: "Fig 5",
+    title: "Dataset forensic distributions (E0)",
+    caption: "Image dimension, channel, and compression distributions across the evaluation pool that motivated matched-preprocessing controls.",
+  },
+  {
+    filename: "e4_robustness_curves.png",
+    tag: "Fig 6",
+    title: "Baseline frequency-vs-semantic crossover (E4)",
+    caption: "Clean-trained baseline response curves across JPEG, resize, blur, and Gaussian noise that guided the dual-branch spectrum-gated architecture.",
   },
 ];
+
+const EVIDENCE_FIGURES = ALL_EVIDENCE_FIGURES.filter(
+  (f) => f.filename === "e8_mean_dct_spectra_ycbcr.png" || f.filename === "e8_gradcam_overlays.png"
+);
 
 const state = {
   demo: isDemoMode(),
@@ -825,6 +860,9 @@ function activateChapter(idx) {
   document.querySelectorAll(".stage-panel").forEach((p) => {
     p.classList.toggle("active", Number(p.dataset.panel) === idx);
   });
+  document.querySelectorAll(".step-btn").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.step) === idx);
+  });
 }
 
 function setupEvidenceScroll() {
@@ -1040,7 +1078,43 @@ function renderEvidence(data) {
     );
   });
 
-  // Selected Results Drawer (chapters 1–4 tables only)
+  // Full 6-figure editorial gallery below the story
+  const allGal = $("allFiguresGallery");
+  clear(allGal);
+  const availableAll = ALL_EVIDENCE_FIGURES.filter((ef) =>
+    apiFigs.some((af) => String(af.url).endsWith(ef.filename))
+  );
+  const allLbItems = availableAll.map((ef) => ({
+    title: `${ef.tag} — ${ef.title}`,
+    src: `/results-figures/${ef.filename}`,
+    dark: false,
+    spectrum: false,
+  }));
+  availableAll.forEach((ef, idx) => {
+    allGal.appendChild(
+      el("figure", { className: "ev-fig" }, [
+        el(
+          "button",
+          {
+            type: "button",
+            className: "ev-fig-plate",
+            "aria-label": `Zoom ${ef.title}`,
+            onClick: () => openLightbox(allLbItems, idx),
+          },
+          [el("img", { src: `/results-figures/${ef.filename}`, alt: ef.title, loading: "lazy" })]
+        ),
+        el("div", { className: "ev-fig-meta" }, [
+          el("div", { className: "ev-fig-title-row" }, [
+            el("h3", { className: "ev-fig-title", text: ef.title }),
+            el("span", { className: "ev-fig-tag", text: ef.tag }),
+          ]),
+          el("figcaption", { className: "ev-fig-cap", text: ef.caption }),
+        ]),
+      ])
+    );
+  });
+
+  // Selected Results Drawer (all 8 tables with clean web/-authored labels)
   const subtabs = $("drawerSubtabs");
   clear(subtabs);
   const available = EVIDENCE_TABLES.map((spec) => ({ spec, table: tables.find((t) => t.id === spec.id) })).filter((x) => x.table);
@@ -1203,6 +1277,18 @@ async function loadBootstrap() {
 
 function initEvents() {
   window.addEventListener("hashchange", () => applyRoute(false));
+
+  // Evidence chapter stepper jump buttons
+  document.querySelectorAll(".step-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.step);
+      activateChapter(idx);
+      const target = document.querySelector(`.story-chapter[data-chapter="${idx}"]`);
+      if (target && window.innerWidth > 980) {
+        target.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "center" });
+      }
+    });
+  });
 
   // Full-page drag anywhere to upload
   let dragDepth = 0;

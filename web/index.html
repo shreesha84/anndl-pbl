@@ -362,8 +362,17 @@
         <div class="story-stage-col">
           <div class="story-stage">
             <div class="stage-header">
-              <h3 id="stageTitle" class="stage-title">In-domain ROC-AUC</h3>
-              <span id="stageCaption" class="stage-caption">18,000-image test set</span>
+              <div class="stage-head-left">
+                <h3 id="stageTitle" class="stage-title">In-domain ROC-AUC</h3>
+                <span id="stageCaption" class="stage-caption">18,000-image test set</span>
+              </div>
+              <div id="stageStepper" class="stage-stepper" role="group" aria-label="Jump to evidence chapter">
+                <button type="button" class="step-btn active" data-step="0">01</button>
+                <button type="button" class="step-btn" data-step="1">02</button>
+                <button type="button" class="step-btn" data-step="2">03</button>
+                <button type="button" class="step-btn" data-step="3">04</button>
+                <button type="button" class="step-btn" data-step="4">05</button>
+              </div>
             </div>
 
             <div class="stage-body">
@@ -399,6 +408,14 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <div class="figures-section">
+        <div class="figures-section-head">
+          <h2>Research figures</h2>
+          <p>All six diagnostic and evaluation plots from the study, mounted on white plates for full contrast. Click any plot to inspect at full scale.</p>
+        </div>
+        <div id="allFiguresGallery" class="evidence-figures-grid"></div>
       </div>
 
       <div class="selected-results">
